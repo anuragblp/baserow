@@ -524,7 +524,7 @@ export function makeErrorResponseInterceptor(
 /**
  * Add the user related headers according to the current authentication status.
  */
-const prepareRequestHeaders = (store) => (config) => {
+export const prepareRequestHeaders = (store) => (config) => {
   const application = store.getters['userSourceUser/getCurrentApplication']
   const currentApplicationMode =
     store.getters['userSourceUser/getCurrentApplicationMode']
@@ -533,6 +533,8 @@ const prepareRequestHeaders = (store) => (config) => {
 
   if (usePreviewCredentials) {
     config.withCredentials = true
+    config.headers ||= {}
+    config.headers['X-Baserow-Builder-Preview'] = 'true'
   }
 
   const isUserSourceAuthenticated =
