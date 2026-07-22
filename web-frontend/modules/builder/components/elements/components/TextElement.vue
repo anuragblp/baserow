@@ -87,7 +87,7 @@ export default {
     rules() {
       return createApplicationBuilderMarkdownRules({
         mode: this.mode,
-        previewPathPrefix: this.$config.public.builderPreviewPathPrefix,
+        builderId: this.builder.id,
       })
     },
   },
