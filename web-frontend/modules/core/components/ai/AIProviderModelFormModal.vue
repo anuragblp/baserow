@@ -185,7 +185,10 @@ export default {
         }
         this.$store.dispatch('toast/error', {
           title: this.$t('aiProviderAdmin.saveModelError'),
-          message: errorMessage,
+          message:
+            errorCode === 'ERROR_AI_PROVIDER_MODEL_IN_USE'
+              ? this.$t('aiProviderAdmin.modelInUseError')
+              : errorMessage,
         })
       } finally {
         this.loading = false

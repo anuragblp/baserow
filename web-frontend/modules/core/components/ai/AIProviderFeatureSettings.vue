@@ -74,7 +74,6 @@ export default {
   props: {
     workspaceId: { type: Number, default: null },
   },
-  emits: ['updated'],
   data() {
     return { savingFeature: null }
   },
@@ -171,13 +170,10 @@ export default {
           values,
           workspaceId: this.workspaceId,
         })
-        this.$emit('updated')
-      } catch (error) {
+      } catch {
         this.$store.dispatch('toast/error', {
           title: this.$t('aiProviderAdmin.featureSettingError'),
-          message:
-            error.response?.data?.detail?.message ||
-            error.response?.data?.detail,
+          message: this.$t('aiProviderAdmin.featureSettingErrorDescription'),
         })
       } finally {
         this.savingFeature = null

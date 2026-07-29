@@ -152,7 +152,9 @@ class AssistantChatView(APIView):
         {
             UserNotInWorkspace: ERROR_USER_NOT_IN_GROUP,
             WorkspaceDoesNotExist: ERROR_GROUP_DOES_NOT_EXIST,
-            AssistantConfiguredModelNotAvailableError: ERROR_ASSISTANT_CONFIGURED_MODEL_NOT_AVAILABLE,
+            AssistantConfiguredModelNotAvailableError: (
+                ERROR_ASSISTANT_CONFIGURED_MODEL_NOT_AVAILABLE
+            ),
             AssistantModelNotSupportedError: ERROR_ASSISTANT_MODEL_NOT_SUPPORTED,
         }
     )

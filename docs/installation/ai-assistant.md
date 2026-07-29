@@ -19,15 +19,12 @@ server.
 
 ## 2) Minimal enablement
 
-Set the model you want, restart Baserow, and let migrations run.
-
-For the database-backed setup, add an AI provider and its models in the admin UI.
-On each model, choose whether it is available to Kuma, AI Fields, or both, then
-select the Kuma model in the **AI features** section. Availability permits a
-feature to choose a model; it does not force AI Fields to use Kuma's model.
-Use **Test model** to check every feature selected on that model. AI Fields check
-for a text response, while Kuma also makes a live tool call because the assistant
-cannot work without tool calling.
+For the database-backed setup, enable `ai-providers`, then add a provider and its
+models in the admin UI. On each model, choose whether it is available to Kuma, AI
+Fields, or both, then select the Kuma model in the **AI features** section.
+Availability permits a feature to choose a model; it does not force AI Fields to
+use Kuma's model. Use **Test model** to check every selected feature. AI Fields
+check for a text response, while Kuma also checks tool calling.
 
 To migrate compatible legacy Baserow provider environment settings, preview the
 operation before applying it:
@@ -41,10 +38,11 @@ The apply step keeps an existing database Kuma setting unchanged and refuses to
 switch Kuma when its legacy model does not match an active imported or existing
 instance model.
 
-**Important:** When running Baserow with Docker Compose or multiple services, `BASEROW_ENTERPRISE_ASSISTANT_LLM_MODEL` must be set in **all services** (both backend and frontend) for the assistant to work properly.
+When using the legacy fallback with Docker Compose or multiple services, set
+`BASEROW_ENTERPRISE_ASSISTANT_LLM_MODEL` in both backend and frontend services.
 
 ```dotenv
-# Required
+# Required only for the legacy fallback
 BASEROW_ENTERPRISE_ASSISTANT_LLM_MODEL=openai:gpt-5.2
 OPENAI_API_KEY=your_api_key
 
@@ -151,10 +149,12 @@ After restart and migrations, knowledge-base lookup will be available.
 
 If the assistant is not visible in the sidebar or doesn't work, verify that:
 
-1. `BASEROW_ENTERPRISE_ASSISTANT_LLM_MODEL` is set correctly in **both** the backend and frontend services
-2. The required API key for your chosen provider is set (e.g., `OPENAI_API_KEY`, `GROQ_API_KEY`, etc.)
+1. The workspace has a usable Kuma model selected under **AI providers > AI
+   features** and the model test passes.
+2. If using the legacy fallback, `BASEROW_ENTERPRISE_ASSISTANT_LLM_MODEL` is set
+   in both backend and frontend services and the provider API key is available.
 
-### Verifying environment variables in development
+### Verifying legacy environment variables in development
 
 To check if the variables are set correctly in development, from the host run:
 

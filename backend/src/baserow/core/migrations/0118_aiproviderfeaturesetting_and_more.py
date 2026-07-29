@@ -2,44 +2,24 @@
 
 import django.db.models.deletion
 from django.db import migrations, models
+from django.db.models import F
+from django.db.models.functions import JSONObject
 
 import baserow.core.ai_provider.models
 
 
-def make_existing_models_available_to_ai_fields(apps, schema_editor):
-    AIProviderModel = apps.get_model("core", "AIProviderModel")
-    AIProviderModel.objects.filter(feature_types=[]).update(feature_types=["ai_fields"])
-
-
 def initialize_existing_model_test_capabilities(apps, schema_editor):
     AIProviderModel = apps.get_model("core", "AIProviderModel")
-    for model in AIProviderModel.objects.exclude(last_test_status__isnull=True):
-        if "kuma" in model.feature_types:
-            model.last_test_at = None
-            model.last_test_status = None
-            model.last_test_error = ""
-            model.last_test_capabilities = {}
-            model.save(
-                update_fields=(
-                    "last_test_at",
-                    "last_test_status",
-                    "last_test_error",
-                    "last_test_capabilities",
-                )
-            )
-        else:
-            model.last_test_capabilities = {
-                "text": {
-                    "status": model.last_test_status,
-                    "error": model.last_test_error,
-                }
-            }
-            model.save(update_fields=("last_test_capabilities",))
+    AIProviderModel.objects.exclude(last_test_status__isnull=True).update(
+        last_test_capabilities=JSONObject(
+            text=JSONObject(status=F("last_test_status"), error=F("last_test_error"))
+        )
+    )
 
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("core", "0116_aiproviderworkspaceoverride_and_more"),
+        ("core", "0117_aiproviderworkspaceoverride_and_more"),
     ]
 
     operations = [
@@ -55,10 +35,6 @@ class Migration(migrations.Migration):
                     "eligibility, not which features currently use the model."
                 ),
             ),
-        ),
-        migrations.RunPython(
-            make_existing_models_available_to_ai_fields,
-            migrations.RunPython.noop,
         ),
         migrations.AlterField(
             model_name="aiprovidermodel",

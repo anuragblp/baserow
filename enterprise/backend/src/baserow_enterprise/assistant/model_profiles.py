@@ -16,6 +16,8 @@ Usage::
     settings = get_model_settings(model, ORCHESTRATOR)
 """
 
+from hashlib import sha256
+
 from django.conf import settings
 
 from pydantic_ai.settings import ModelSettings
@@ -25,6 +27,7 @@ from baserow.core.ai_provider.constants import (
     AI_PROVIDER_TOOL_TEST_MAX_TOKENS,
 )
 from baserow.core.ai_provider.handler import AIProviderHandler
+from baserow.core.cache import global_cache
 from baserow.core.feature_flags import FF_AI_PROVIDERS, feature_flag_is_enabled
 from baserow.core.generative_ai.capabilities import test_model_text_and_tool_calling
 from baserow.core.generative_ai.registries import generative_ai_model_type_registry
@@ -33,6 +36,8 @@ from baserow_enterprise.assistant.exceptions import (
     AssistantModelNotSupportedError,
 )
 from baserow_enterprise.assistant.models import AssistantChat
+
+_MODEL_READINESS_CACHE_TIMEOUT_SECONDS = 300
 
 # ---------------------------------------------------------------------------
 # Agent roles
@@ -225,14 +230,41 @@ def get_assistant_model(workspace=None, model: str | None = None):
     return RetryingModel(resolved)
 
 
+def _model_readiness_cache_key(database_model, model_string: str) -> str:
+    if database_model is None:
+        fingerprint = f"legacy:{model_string}"
+    else:
+        provider = database_model.provider_config
+        fingerprint = ":".join(
+            (
+                "database",
+                str(database_model.id),
+                database_model.model_identifier,
+                str(provider.id),
+                provider.updated_on.isoformat(),
+            )
+        )
+    digest = sha256(fingerprint.encode()).hexdigest()
+    return f"assistant:model-readiness:{digest}"
+
+
 def check_lm_ready_or_raise(workspace=None) -> None:
-    _, source = _get_database_model(workspace)
+    database_model, source = _get_database_model(workspace)
     model_string = "configured model"
     try:
         model_string = get_model_string(workspace=workspace)
-        model = get_assistant_model(workspace=workspace)
-        test_model_text_and_tool_calling(
-            model, max_tokens=AI_PROVIDER_TOOL_TEST_MAX_TOKENS
+
+        def check_model() -> bool:
+            model = get_assistant_model(workspace=workspace)
+            test_model_text_and_tool_calling(
+                model, max_tokens=AI_PROVIDER_TOOL_TEST_MAX_TOKENS
+            )
+            return True
+
+        global_cache.get(
+            _model_readiness_cache_key(database_model, model_string),
+            default=check_model,
+            timeout=_MODEL_READINESS_CACHE_TIMEOUT_SECONDS,
         )
     except AssistantModelNotSupportedError:
         raise

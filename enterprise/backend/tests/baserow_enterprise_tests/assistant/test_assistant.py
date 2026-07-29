@@ -1,4 +1,5 @@
 from unittest.mock import MagicMock, patch
+from uuid import uuid4
 
 from django.test.utils import override_settings
 
@@ -917,3 +918,43 @@ class TestGetModelString:
                 match="openai:instance-model",
             ):
                 check_lm_ready_or_raise(workspace)
+
+    def test_database_model_readiness_is_cached_per_configuration(
+        self, data_fixture, settings
+    ):
+        settings.FEATURE_FLAGS = ["ai-providers"]
+        workspace = data_fixture.create_workspace()
+        provider = AIProviderConfig.objects.create(
+            provider_type="openai", api_key="database-key"
+        )
+        identifier = f"model-{uuid4().hex}"
+        model = AIProviderModel.objects.create(
+            provider_config=provider,
+            model_identifier=identifier,
+            feature_types=[AI_PROVIDER_FEATURE_KUMA],
+        )
+        AIProviderHandler.update_feature_setting(
+            AI_PROVIDER_FEATURE_KUMA,
+            AI_PROVIDER_FEATURE_MODE_MODEL,
+            model=model,
+        )
+
+        with (
+            patch(
+                "baserow_enterprise.assistant.model_profiles.get_assistant_model"
+            ) as get_assistant_model,
+            patch(
+                "baserow_enterprise.assistant.model_profiles."
+                "test_model_text_and_tool_calling"
+            ) as test_model,
+        ):
+            check_lm_ready_or_raise(workspace)
+            check_lm_ready_or_raise(workspace)
+
+            model = AIProviderHandler.update_model(
+                model, model_identifier=f"{identifier}-updated"
+            )
+            check_lm_ready_or_raise(workspace)
+
+        assert get_assistant_model.call_count == 2
+        assert test_model.call_count == 2

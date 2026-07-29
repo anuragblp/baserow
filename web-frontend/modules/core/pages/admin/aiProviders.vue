@@ -312,10 +312,14 @@ export default {
       }
     },
     showActionError(error) {
+      const modelInUse =
+        error.response?.data?.error === 'ERROR_AI_PROVIDER_MODEL_IN_USE'
       this.$store.dispatch('toast/error', {
         title: this.$t('aiProviderAdmin.actionError'),
-        message:
-          error.response?.data?.detail?.message || error.response?.data?.detail,
+        message: modelInUse
+          ? this.$t('aiProviderAdmin.modelInUseError')
+          : error.response?.data?.detail?.message ||
+            error.response?.data?.detail,
       })
     },
   },

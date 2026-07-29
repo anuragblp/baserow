@@ -73,5 +73,6 @@ describe('AIProviderFeatureSettings', () => {
       values: { mode: 'model', model_id: 3 },
       workspaceId: null,
     })
+    expect(wrapper.emitted('updated')).toBeUndefined()
   })
 })
