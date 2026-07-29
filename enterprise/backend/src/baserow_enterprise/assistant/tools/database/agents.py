@@ -133,15 +133,17 @@ def make_formula_fixer(
         )
         from baserow_enterprise.assistant.model_profiles import (
             UTILITY,
+            get_assistant_model,
             get_model_settings,
             get_model_string,
         )
 
-        model = get_model_string()
+        model_name = get_model_string(workspace=workspace)
+        model = get_assistant_model(workspace=workspace)
         result = formula_generation_agent.run_sync(
             prompt,
             model=model,
-            model_settings=get_model_settings(model, UTILITY),
+            model_settings=get_model_settings(model_name, UTILITY),
             toolsets=[formula_toolset],
             usage_limits=UsageLimits(request_limit=20),
         )
@@ -218,6 +220,7 @@ def generate_sample_rows(
 
     from baserow_enterprise.assistant.model_profiles import (
         SAMPLE,
+        get_assistant_model,
         get_model_settings,
         get_model_string,
     )
@@ -259,7 +262,8 @@ def generate_sample_rows(
     schemas = helpers.get_tables_schema(created_tables, full_schema=True)
     table_info = "\n".join(f"- {schema.model_dump()}" for schema in schemas)
 
-    model = get_model_string()
+    model_name = get_model_string(workspace=workspace)
+    model = get_assistant_model(workspace=workspace)
     sample_row_agent = Agent(
         output_type=str,
         instructions=SAMPLE_ROW_AGENT_INSTRUCTIONS,
@@ -269,7 +273,7 @@ def generate_sample_rows(
     sample_row_agent.run_sync(
         format_sample_rows_prompt(table_info, data_brief=data_brief),
         model=model,
-        model_settings=get_model_settings(model, SAMPLE),
+        model_settings=get_model_settings(model_name, SAMPLE),
         usage_limits=UsageLimits(request_limit=len(all_db_tables) * 3 + 2),
     )
 

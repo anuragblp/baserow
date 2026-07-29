@@ -63,6 +63,7 @@ class BuilderFormulaContext:
 
     def __init__(self, page: Page):
         self.page = page
+        self.workspace = page.builder.workspace
         self.context: dict[str, Any] = {}
         self.context_metadata: dict[str, Any] = {}
         self._current_record_stack: list[int] = []

@@ -231,9 +231,14 @@ def broadcast_ai_provider_update(
 
     from baserow.api.ai_provider.serializers import (
         AIProviderConfigSerializer,
+        AIProviderFeatureSettingSerializer,
         WorkspaceAIProviderConfigSerializer,
     )
+    from baserow.core.ai_provider.constants import AI_PROVIDER_FEATURE_AI_FIELDS
     from baserow.core.ai_provider.handler import AIProviderHandler
+    from baserow.core.ai_provider.registries import (
+        ai_provider_model_feature_type_registry,
+    )
     from baserow.core.generative_ai.registries import (
         generative_ai_model_type_registry,
     )
@@ -247,6 +252,9 @@ def broadcast_ai_provider_update(
         else Workspace.objects.all()
     )
     workspace_ids = [workspace.id for workspace in workspaces]
+    ai_provider_model_feature_type_registry.prefetch_workspace_availability(
+        workspace_ids
+    )
     if model_availability_updated:
         generative_ai_model_type_registry.prefetch_workspace_configuration(
             workspace_ids
@@ -272,12 +280,22 @@ def broadcast_ai_provider_update(
 
         if model_availability_updated:
             enabled_models = (
-                generative_ai_model_type_registry.get_enabled_models_per_type(workspace)
+                generative_ai_model_type_registry.get_enabled_models_per_type(
+                    workspace, feature_type=AI_PROVIDER_FEATURE_AI_FIELDS
+                )
+            )
+            ai_features = (
+                ai_provider_model_feature_type_registry.get_workspace_availability(
+                    workspace
+                )
             )
             for user in workspace_users:
                 payload_for(user.id).setdefault(
                     "generative_ai_models_enabled_by_workspace", {}
                 )[workspace_key] = enabled_models
+                payload_for(user.id).setdefault("ai_features_by_workspace", {})[
+                    workspace_key
+                ] = ai_features
 
         permitted_users = CoreHandler().check_permission_for_multiple_actors(
             workspace_users,
@@ -291,15 +309,33 @@ def broadcast_ai_provider_update(
                     AIProviderHandler.list_providers(workspace), many=True
                 ).data
             )
+            feature_settings = list(
+                AIProviderFeatureSettingSerializer(
+                    AIProviderHandler.list_feature_settings(workspace),
+                    many=True,
+                    context={"workspace_id": workspace.id},
+                ).data
+            )
             for user in permitted_users:
-                payload_for(user.id).setdefault("ai_providers_by_workspace", {})[
+                payload = payload_for(user.id)
+                payload.setdefault("ai_providers_by_workspace", {})[workspace_key] = (
+                    providers
+                )
+                payload.setdefault("ai_provider_feature_settings_by_workspace", {})[
                     workspace_key
-                ] = providers
+                ] = feature_settings
 
     if workspace_id is None:
         instance_providers = list(
             AIProviderConfigSerializer(
                 AIProviderHandler.list_providers(), many=True
+            ).data
+        )
+        instance_feature_settings = list(
+            AIProviderFeatureSettingSerializer(
+                AIProviderHandler.list_feature_settings(),
+                many=True,
+                context={"workspace_id": None},
             ).data
         )
         staff_user_ids = (
@@ -308,7 +344,9 @@ def broadcast_ai_provider_update(
             .values_list("id", flat=True)
         )
         for user_id in staff_user_ids:
-            payload_for(user_id)["instance_ai_providers"] = instance_providers
+            payload = payload_for(user_id)
+            payload["instance_ai_providers"] = instance_providers
+            payload["instance_ai_provider_feature_settings"] = instance_feature_settings
 
     if payload_map:
         broadcast_to_users_individual_payloads(payload_map)

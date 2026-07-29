@@ -38,10 +38,10 @@ from baserow_enterprise.assistant.history import compact_message_history
 from baserow_enterprise.assistant.model_profiles import (
     ORCHESTRATOR,
     TITLE,
+    get_assistant_model,
     get_model_settings,
     get_model_string,
 )
-from baserow_enterprise.assistant.retrying_model import RetryingModel
 from baserow_enterprise.assistant.telemetry import (
     PosthogTracingCallback,
     setup_instrumentation,
@@ -159,8 +159,8 @@ class Assistant:
         self._chat = chat
         self._user = chat.user
         self._workspace = chat.workspace
-        self._model_string = get_model_string()
-        self._model = RetryingModel(self._model_string)
+        self._model_string = get_model_string(workspace=self._workspace)
+        self._model = get_assistant_model(workspace=self._workspace)
         self._event_bus = EventBus()
         self._tool_helpers = self._build_tool_helpers()
         self._telemetry = PosthogTracingCallback()
@@ -175,7 +175,8 @@ class Assistant:
             assistant_tool_registry.build_toolset(
                 user=self._user,
                 workspace=self._workspace,
-                model=self._model_string,
+                model=self._model,
+                model_name=self._model_string,
                 deps=self._deps,
             )
         )

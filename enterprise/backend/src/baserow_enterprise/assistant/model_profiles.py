@@ -16,14 +16,22 @@ Usage::
     settings = get_model_settings(model, ORCHESTRATOR)
 """
 
-from functools import lru_cache
-
 from django.conf import settings
 
-from pydantic_ai import Agent
 from pydantic_ai.settings import ModelSettings
 
-from baserow_enterprise.assistant.exceptions import AssistantModelNotSupportedError
+from baserow.core.ai_provider.constants import (
+    AI_PROVIDER_FEATURE_KUMA,
+    AI_PROVIDER_TOOL_TEST_MAX_TOKENS,
+)
+from baserow.core.ai_provider.handler import AIProviderHandler
+from baserow.core.feature_flags import FF_AI_PROVIDERS, feature_flag_is_enabled
+from baserow.core.generative_ai.capabilities import test_model_text_and_tool_calling
+from baserow.core.generative_ai.registries import generative_ai_model_type_registry
+from baserow_enterprise.assistant.exceptions import (
+    AssistantConfiguredModelNotAvailableError,
+    AssistantModelNotSupportedError,
+)
 from baserow_enterprise.assistant.models import AssistantChat
 
 # ---------------------------------------------------------------------------
@@ -136,7 +144,39 @@ def get_model_settings(model: str, role: str) -> ModelSettings:
 # ---------------------------------------------------------------------------
 
 
-def get_model_string(model: str | None = None) -> str:
+def _normalize_model_string(value: str) -> str:
+    """Normalize legacy ``provider/model`` strings for Pydantic AI."""
+
+    slash_pos = value.find("/")
+    colon_pos = value.find(":")
+    if slash_pos != -1 and (colon_pos == -1 or slash_pos < colon_pos):
+        value = value.replace("/", ":", 1)
+    elif slash_pos == -1 and colon_pos == -1:
+        value = f"openai:{value}"
+    return value
+
+
+def _get_database_model(workspace=None):
+    if not feature_flag_is_enabled(FF_AI_PROVIDERS):
+        return None, "legacy"
+
+    settings_list = AIProviderHandler.list_feature_settings(workspace)
+    setting = next(
+        (
+            value
+            for value in settings_list
+            if value["feature_type"] == AI_PROVIDER_FEATURE_KUMA
+        ),
+        None,
+    )
+    if setting is None or setting["state"] in {"unconfigured", "invalid"}:
+        return None, "legacy"
+    if setting["state"] == "disabled":
+        return None, "disabled"
+    return setting["model"], "database"
+
+
+def get_model_string(model: str | None = None, workspace=None) -> str:
     """
     Returns the model string for the pydantic-ai agent.
 
@@ -145,33 +185,63 @@ def get_model_string(model: str | None = None) -> str:
     :return: A model string compatible with pydantic-ai.
     """
 
-    value = model or settings.BASEROW_ENTERPRISE_ASSISTANT_LLM_MODEL
-    # pydantic-ai expects "provider:model" (e.g. "groq:openai/gpt-oss-120b").
-    # Convert "provider/model" to "provider:model" when the first "/" comes
-    # before the first ":" (or there is no ":").  This handles cases like
-    # "ollama/kimi-2.5:cloud" where the colon is part of the model tag.
-    slash_pos = value.find("/")
-    colon_pos = value.find(":")
-    if slash_pos != -1 and (colon_pos == -1 or slash_pos < colon_pos):
-        value = value.replace("/", ":", 1)
-    elif slash_pos == -1 and colon_pos == -1:
-        # No provider prefix at all (e.g. "gpt-4o") — default to OpenAI
-        # for backward compatibility with old UDSPY_LM_MODEL values.
-        value = f"openai:{value}"
-    return value
+    if model is not None:
+        return _normalize_model_string(model)
+
+    database_model, source = _get_database_model(workspace)
+    if source == "disabled":
+        raise AssistantModelNotSupportedError("Kuma is disabled in this workspace.")
+    if database_model is not None:
+        return f"{database_model.provider_config.provider_type}:{database_model.model_identifier}"
+    return _normalize_model_string(settings.BASEROW_ENTERPRISE_ASSISTANT_LLM_MODEL)
 
 
-@lru_cache(maxsize=1)
-def check_lm_ready_or_raise() -> None:
-    from baserow_enterprise.assistant.retrying_model import _resolve_model
+def get_assistant_model(workspace=None, model: str | None = None):
+    """Return a retrying model using database credentials when Kuma is ready."""
 
-    model = get_model_string()
-    test_agent = Agent(
-        output_type=str, instructions="Respond with 'ok'.", name="test_agent"
+    from baserow_enterprise.assistant.retrying_model import RetryingModel
+
+    if model is not None:
+        return RetryingModel(get_model_string(model))
+
+    database_model, source = _get_database_model(workspace)
+    if source == "disabled":
+        raise AssistantModelNotSupportedError("Kuma is disabled in this workspace.")
+    if database_model is None:
+        return RetryingModel(get_model_string(workspace=workspace))
+
+    provider = database_model.provider_config
+    model_type = generative_ai_model_type_registry.get(provider.provider_type)
+    settings_override = {
+        "api_key": provider.api_key,
+        "models": [database_model.model_identifier],
+        **provider.extra_settings,
+    }
+    resolved = model_type.get_ai_model(
+        database_model.model_identifier,
+        workspace=workspace,
+        settings_override=settings_override,
     )
+    return RetryingModel(resolved)
+
+
+def check_lm_ready_or_raise(workspace=None) -> None:
+    _, source = _get_database_model(workspace)
+    model_string = "configured model"
     try:
-        test_agent.run_sync("Test", model=_resolve_model(model))
-    except Exception as e:
-        raise AssistantModelNotSupportedError(
-            f"The model '{model}' is not supported or accessible: {e}"
+        model_string = get_model_string(workspace=workspace)
+        model = get_assistant_model(workspace=workspace)
+        test_model_text_and_tool_calling(
+            model, max_tokens=AI_PROVIDER_TOOL_TEST_MAX_TOKENS
         )
+    except AssistantModelNotSupportedError:
+        raise
+    except Exception as e:
+        exception_class = (
+            AssistantConfiguredModelNotAvailableError
+            if source == "database"
+            else AssistantModelNotSupportedError
+        )
+        raise exception_class(
+            f"The model '{model_string}' is not supported or accessible: {e}"
+        ) from e

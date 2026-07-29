@@ -531,6 +531,7 @@ export class RealTimeHandler {
         store.dispatch('workspace/forceUpdateGenerativeAIModels', {
           workspaceId: Number(workspaceId),
           generativeAIModelsEnabled: enabledModels,
+          aiFeatures: data.ai_features_by_workspace?.[workspaceId],
         })
       }
 
@@ -540,10 +541,15 @@ export class RealTimeHandler {
           workspaceId === null
             ? data.instance_ai_providers
             : data.ai_providers_by_workspace?.[workspaceId]
+        const featureSettings =
+          workspaceId === null
+            ? data.instance_ai_provider_feature_settings
+            : data.ai_provider_feature_settings_by_workspace?.[workspaceId]
         if (providers !== undefined) {
           store.dispatch('aiProvider/replaceFromRealtime', {
             workspaceId,
             providers,
+            featureSettings,
           })
         }
       }

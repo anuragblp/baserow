@@ -8,14 +8,38 @@ server.
 
 - The assistant is built on [**pydantic-ai**](https://ai.pydantic.dev/) — a
   Python agent framework that supports multiple LLM providers out of the box.
-- You **must** set `BASEROW_ENTERPRISE_ASSISTANT_LLM_MODEL` with the provider and model
-  of your choosing.
+- With database-backed AI providers enabled, an instance administrator configures
+  providers and chooses one Kuma model under **Admin > AI providers > AI features**.
+  A workspace can inherit that choice, select another model available to Kuma, or
+  disable Kuma in its workspace AI provider settings.
+- `BASEROW_ENTERPRISE_ASSISTANT_LLM_MODEL` remains the legacy fallback while the
+  `ai-providers` feature is disabled or no usable database selection exists.
 - The assistant has been mostly tested with the `gpt-oss-120b` family. Other models can
   work as well.
 
 ## 2) Minimal enablement
 
 Set the model you want, restart Baserow, and let migrations run.
+
+For the database-backed setup, add an AI provider and its models in the admin UI.
+On each model, choose whether it is available to Kuma, AI Fields, or both, then
+select the Kuma model in the **AI features** section. Availability permits a
+feature to choose a model; it does not force AI Fields to use Kuma's model.
+Use **Test model** to check every feature selected on that model. AI Fields check
+for a text response, while Kuma also makes a live tool call because the assistant
+cannot work without tool calling.
+
+To migrate compatible legacy Baserow provider environment settings, preview the
+operation before applying it:
+
+```bash
+baserow migrate_ai_provider_settings --scope instance
+baserow migrate_ai_provider_settings --scope instance --apply
+```
+
+The apply step keeps an existing database Kuma setting unchanged and refuses to
+switch Kuma when its legacy model does not match an active imported or existing
+instance model.
 
 **Important:** When running Baserow with Docker Compose or multiple services, `BASEROW_ENTERPRISE_ASSISTANT_LLM_MODEL` must be set in **all services** (both backend and frontend) for the assistant to work properly.
 

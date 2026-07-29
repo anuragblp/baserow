@@ -1,24 +1,50 @@
+from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
+from baserow.core.ai_provider.constants import AI_PROVIDER_FEATURE_MODES
 from baserow.core.ai_provider.models import AIProviderConfig, AIProviderModel
 
 
+class AIProviderFeatureTestResultSerializer(serializers.Serializer):
+    feature_type = serializers.CharField()
+    status = serializers.ChoiceField(choices=AIProviderModel.TestStatus.choices)
+    error = serializers.CharField(allow_blank=True)
+
+
 class AIProviderModelSerializer(serializers.ModelSerializer):
+    last_test_feature_results = serializers.SerializerMethodField()
+
+    @extend_schema_field(AIProviderFeatureTestResultSerializer(many=True))
+    def get_last_test_feature_results(self, instance) -> list[dict]:
+        if instance.last_test_at is None:
+            return []
+
+        from baserow.core.ai_provider.registries import (
+            ai_provider_model_feature_type_registry,
+        )
+
+        return ai_provider_model_feature_type_registry.get_feature_test_results(
+            instance.feature_types, instance.last_test_capabilities
+        )
+
     class Meta:
         model = AIProviderModel
         fields = (
             "id",
             "model_identifier",
             "is_enabled",
+            "feature_types",
             "last_test_at",
             "last_test_status",
             "last_test_error",
+            "last_test_feature_results",
         )
         read_only_fields = (
             "id",
             "last_test_at",
             "last_test_status",
             "last_test_error",
+            "last_test_feature_results",
         )
 
 
@@ -54,11 +80,63 @@ class AIProviderScopeRequestSerializer(serializers.Serializer):
 class AIProviderModelWriteSerializer(serializers.Serializer):
     model_identifier = serializers.CharField(max_length=255)
     is_enabled = serializers.BooleanField(required=False, default=True)
+    feature_types = serializers.ListField(
+        child=serializers.CharField(max_length=64), required=False
+    )
 
 
 class AIProviderModelUpdateSerializer(serializers.Serializer):
     model_identifier = serializers.CharField(max_length=255, required=False)
     is_enabled = serializers.BooleanField(required=False)
+    feature_types = serializers.ListField(
+        child=serializers.CharField(max_length=64), required=False
+    )
+
+
+class AIProviderFeatureModelSerializer(serializers.Serializer):
+    id = serializers.IntegerField()
+    model_identifier = serializers.CharField()
+    provider_type = serializers.CharField(source="provider_config.provider_type")
+    inherited = serializers.SerializerMethodField()
+
+    def get_inherited(self, instance) -> bool:
+        workspace_id = self.context.get("workspace_id")
+        return (
+            workspace_id is not None and instance.provider_config.workspace_id is None
+        )
+
+
+class AIProviderFeatureSettingSerializer(serializers.Serializer):
+    feature_type = serializers.CharField()
+    mode = serializers.ChoiceField(choices=AI_PROVIDER_FEATURE_MODES)
+    state = serializers.ChoiceField(
+        choices=(
+            "configured",
+            "inherited",
+            "overridden",
+            "disabled",
+            "unconfigured",
+            "invalid",
+        )
+    )
+    model = AIProviderFeatureModelSerializer(allow_null=True)
+    inherited_model = AIProviderFeatureModelSerializer(allow_null=True)
+
+
+class AIProviderFeatureSettingUpdateSerializer(serializers.Serializer):
+    mode = serializers.ChoiceField(choices=AI_PROVIDER_FEATURE_MODES)
+    model_id = serializers.IntegerField(min_value=1, required=False, allow_null=True)
+
+    def validate(self, attrs):
+        from baserow.core.ai_provider.constants import AI_PROVIDER_FEATURE_MODE_MODEL
+
+        if attrs["mode"] == AI_PROVIDER_FEATURE_MODE_MODEL and not attrs.get(
+            "model_id"
+        ):
+            raise serializers.ValidationError(
+                {"model_id": "A model is required when selecting model mode."}
+            )
+        return attrs
 
 
 class AIProviderModelDiscoverySerializer(serializers.Serializer):
@@ -107,6 +185,7 @@ class AIProviderModelTestResultSerializer(serializers.Serializer):
     status = serializers.ChoiceField(choices=AIProviderModel.TestStatus.choices)
     error = serializers.CharField(allow_blank=True)
     tested_at = serializers.DateTimeField()
+    feature_results = AIProviderFeatureTestResultSerializer(many=True)
 
 
 class AIProviderModelsTestResponseSerializer(serializers.Serializer):

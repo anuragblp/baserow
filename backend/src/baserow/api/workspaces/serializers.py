@@ -1,6 +1,7 @@
 from rest_framework import serializers
 
 from baserow.api.validators import no_url_validation
+from baserow.core.ai_provider.constants import AI_PROVIDER_FEATURE_AI_FIELDS
 from baserow.core.generative_ai.registries import generative_ai_model_type_registry
 from baserow.core.models import Workspace
 
@@ -31,7 +32,9 @@ class WorkspaceSerializer(serializers.ModelSerializer):
         }
 
     def get_generative_ai_models_enabled(self, object):
-        return generative_ai_model_type_registry.get_enabled_models_per_type(object)
+        return generative_ai_model_type_registry.get_enabled_models_per_type(
+            object, feature_type=AI_PROVIDER_FEATURE_AI_FIELDS
+        )
 
 
 def get_generative_ai_settings_serializer():

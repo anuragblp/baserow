@@ -30,6 +30,7 @@ from baserow_enterprise.assistant.assistant import set_assistant_cancellation_ke
 from baserow_enterprise.assistant.exceptions import (
     AssistantChatDoesNotExist,
     AssistantChatMessagePredictionDoesNotExist,
+    AssistantConfiguredModelNotAvailableError,
     AssistantMessageCancelled,
     AssistantModelNotSupportedError,
 )
@@ -47,6 +48,7 @@ from baserow_enterprise.assistant.types import (
 
 from .errors import (
     ERROR_ASSISTANT_CHAT_DOES_NOT_EXIST,
+    ERROR_ASSISTANT_CONFIGURED_MODEL_NOT_AVAILABLE,
     ERROR_ASSISTANT_MODEL_NOT_SUPPORTED,
     ERROR_CANNOT_SUBMIT_MESSAGE_FEEDBACK,
 )
@@ -136,7 +138,13 @@ class AssistantChatView(APIView):
                 description="A text/event-stream of the assistant’s partial responses",
                 response=OpenApiTypes.STR,
             ),
-            400: get_error_schema(["ERROR_USER_NOT_IN_GROUP"]),
+            400: get_error_schema(
+                [
+                    "ERROR_USER_NOT_IN_GROUP",
+                    "ERROR_ASSISTANT_MODEL_NOT_SUPPORTED",
+                    "ERROR_ASSISTANT_CONFIGURED_MODEL_NOT_AVAILABLE",
+                ]
+            ),
         },
     )
     @validate_body(AssistantMessageRequestSerializer, return_validated=True)
@@ -144,6 +152,7 @@ class AssistantChatView(APIView):
         {
             UserNotInWorkspace: ERROR_USER_NOT_IN_GROUP,
             WorkspaceDoesNotExist: ERROR_GROUP_DOES_NOT_EXIST,
+            AssistantConfiguredModelNotAvailableError: ERROR_ASSISTANT_CONFIGURED_MODEL_NOT_AVAILABLE,
             AssistantModelNotSupportedError: ERROR_ASSISTANT_MODEL_NOT_SUPPORTED,
         }
     )
@@ -158,7 +167,7 @@ class AssistantChatView(APIView):
             context=workspace,
         )
 
-        check_lm_ready_or_raise()
+        check_lm_ready_or_raise(workspace)
         handler = AssistantHandler()
         chat, _ = handler.get_or_create_chat(request.user, workspace, chat_uuid)
 

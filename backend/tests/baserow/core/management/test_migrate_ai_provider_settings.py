@@ -2,12 +2,17 @@ from io import StringIO
 from unittest.mock import patch
 
 from django.core.management import call_command
+from django.core.management.base import CommandError
 
 import pytest
 
 from baserow.core.ai_provider.constants import PROVIDER_ENVIRONMENT_SETTINGS
 from baserow.core.ai_provider.handler import AIProviderHandler
-from baserow.core.ai_provider.models import AIProviderConfig, AIProviderModel
+from baserow.core.ai_provider.models import (
+    AIProviderConfig,
+    AIProviderFeatureSetting,
+    AIProviderModel,
+)
 from baserow.core.generative_ai.registries import generative_ai_model_type_registry
 
 
@@ -52,6 +57,85 @@ def test_command_previews_then_imports_without_printing_secrets(settings):
     ]
     assert "Imported 1 missing instance provider(s)." in out.getvalue()
     assert "super-secret" not in out.getvalue()
+
+
+@pytest.mark.django_db
+def test_instance_command_previews_then_imports_kuma_model_selection(settings):
+    _clear_provider_environment(settings)
+    settings.BASEROW_OPENAI_API_KEY = "super-secret"
+    settings.BASEROW_OPENAI_MODELS = ["gpt-4o", "gpt-4o-mini"]
+    settings.BASEROW_ENTERPRISE_ASSISTANT_LLM_MODEL = "openai:gpt-4o-mini"
+
+    preview = StringIO()
+    call_command("migrate_ai_provider_settings", "--scope", "instance", stdout=preview)
+
+    assert "Kuma: select the instance model openai:gpt-4o-mini" in preview.getvalue()
+    assert not AIProviderFeatureSetting.objects.exists()
+
+    call_command(
+        "migrate_ai_provider_settings",
+        "--scope",
+        "instance",
+        "--apply",
+        stdout=StringIO(),
+    )
+
+    setting = AIProviderFeatureSetting.objects.select_related("model").get(
+        feature_type="kuma", workspace__isnull=True
+    )
+    assert setting.model.model_identifier == "gpt-4o-mini"
+    assert "kuma" in setting.model.feature_types
+    assert AIProviderModel.objects.get(model_identifier="gpt-4o").feature_types == [
+        "ai_fields"
+    ]
+
+
+@pytest.mark.django_db
+def test_instance_command_keeps_existing_kuma_selection(settings):
+    _clear_provider_environment(settings)
+    settings.BASEROW_ENTERPRISE_ASSISTANT_LLM_MODEL = "openai:legacy-model"
+    provider = AIProviderConfig.objects.create(
+        provider_type="openai", api_key="database-key"
+    )
+    model = AIProviderModel.objects.create(
+        provider_config=provider,
+        model_identifier="database-model",
+        feature_types=["kuma"],
+    )
+    setting = AIProviderFeatureSetting.objects.create(feature_type="kuma", model=model)
+
+    output = StringIO()
+    call_command(
+        "migrate_ai_provider_settings",
+        "--scope",
+        "instance",
+        "--apply",
+        stdout=output,
+    )
+
+    setting.refresh_from_db()
+    assert setting.model == model
+    assert "keeping the existing database model selection" in output.getvalue()
+
+
+@pytest.mark.django_db
+def test_instance_command_refuses_unavailable_kuma_model_atomically(settings):
+    _clear_provider_environment(settings)
+    settings.BASEROW_OPENAI_API_KEY = "super-secret"
+    settings.BASEROW_OPENAI_MODELS = ["available-model"]
+    settings.BASEROW_ENTERPRISE_ASSISTANT_LLM_MODEL = "openai:missing-model"
+
+    with pytest.raises(CommandError, match="is not available"):
+        call_command(
+            "migrate_ai_provider_settings",
+            "--scope",
+            "instance",
+            "--apply",
+            stdout=StringIO(),
+        )
+
+    assert not AIProviderConfig.objects.exists()
+    assert not AIProviderFeatureSetting.objects.exists()
 
 
 @pytest.mark.django_db

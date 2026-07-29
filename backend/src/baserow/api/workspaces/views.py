@@ -46,6 +46,9 @@ from baserow.core.actions import (
     OrderWorkspacesActionType,
     UpdateWorkspaceActionType,
 )
+from baserow.core.ai_provider.registries import (
+    ai_provider_model_feature_type_registry,
+)
 from baserow.core.exceptions import (
     ApplicationDoesNotExist,
     UserInvalidWorkspacePermissionsError,
@@ -122,8 +125,14 @@ class WorkspacesView(APIView):
         )
 
         workspaceuser_workspaces = list(workspaceuser_workspaces)
+        workspace_ids = [
+            workspaceuser.workspace_id for workspaceuser in workspaceuser_workspaces
+        ]
         generative_ai_model_type_registry.prefetch_workspace_configuration(
-            [workspaceuser.workspace_id for workspaceuser in workspaceuser_workspaces]
+            workspace_ids
+        )
+        ai_provider_model_feature_type_registry.prefetch_workspace_availability(
+            workspace_ids
         )
 
         serializer = WorkspaceUserWorkspaceSerializer(

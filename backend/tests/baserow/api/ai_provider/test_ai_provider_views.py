@@ -13,8 +13,10 @@ from rest_framework.status import (
     HTTP_404_NOT_FOUND,
 )
 
+from baserow.core.ai_provider.constants import AI_PROVIDER_FEATURE_AI_FIELDS
 from baserow.core.ai_provider.models import (
     AIProviderConfig,
+    AIProviderFeatureSetting,
     AIProviderModel,
     AIProviderWorkspaceOverride,
 )
@@ -23,6 +25,8 @@ AI_PROVIDER_API_CASES = (
     ("get", "list"),
     ("post", "list"),
     ("get", "types"),
+    ("get", "features"),
+    ("put", "feature_item"),
     ("patch", "item"),
     ("delete", "item"),
     ("post", "create_model"),
@@ -64,6 +68,9 @@ def _request_ai_provider_api(api_client, case, headers):
         kwargs = {"provider_id": provider.id}
         if method == "patch":
             data = {"is_active": False}
+    elif url_name == "feature_item":
+        kwargs = {"feature_type": "kuma"}
+        data = {"mode": "disabled"}
     elif url_name == "create_model":
         kwargs = {"provider_id": provider.id}
         data = {"model_identifier": "mistral-small"}
@@ -499,9 +506,11 @@ def test_provider_crud_never_returns_api_key(
                 "id": response.json()["models"][0]["id"],
                 "model_identifier": "gpt-4o",
                 "is_enabled": True,
+                "feature_types": ["ai_fields", "kuma"],
                 "last_test_at": None,
                 "last_test_status": None,
                 "last_test_error": "",
+                "last_test_feature_results": [],
             }
         ],
     }
@@ -534,6 +543,85 @@ def test_provider_crud_never_returns_api_key(
     )
     assert response.status_code == HTTP_204_NO_CONTENT
     assert not AIProviderConfig.objects.exists()
+
+
+@pytest.mark.django_db
+def test_kuma_feature_setting_api_supports_workspace_inherit_override_and_disable(
+    api_client, data_fixture, enabled_ai_providers
+):
+    instance_user, instance_token = data_fixture.create_user_and_token(is_staff=True)
+    workspace_user, workspace_token = data_fixture.create_user_and_token()
+    workspace = data_fixture.create_workspace(user=workspace_user)
+    instance_provider = AIProviderConfig.objects.create(
+        provider_type="openai", api_key="instance-key"
+    )
+    instance_model = AIProviderModel.objects.create(
+        provider_config=instance_provider,
+        model_identifier="instance-model",
+        feature_types=["kuma"],
+    )
+    workspace_provider = AIProviderConfig.objects.create(
+        workspace=workspace,
+        provider_type="anthropic",
+        api_key="workspace-key",
+    )
+    workspace_model = AIProviderModel.objects.create(
+        provider_config=workspace_provider,
+        model_identifier="workspace-model",
+        feature_types=["kuma"],
+    )
+    instance_headers = {"HTTP_AUTHORIZATION": f"JWT {instance_token}"}
+    workspace_headers = {"HTTP_AUTHORIZATION": f"JWT {workspace_token}"}
+    feature_url = reverse(
+        "api:ai_provider:feature_item", kwargs={"feature_type": "kuma"}
+    )
+
+    response = api_client.put(
+        feature_url,
+        {"mode": "model", "model_id": instance_model.id},
+        format="json",
+        **instance_headers,
+    )
+    assert response.status_code == HTTP_200_OK
+    assert response.json()["state"] == "configured"
+
+    workspace_query = f"?workspace_id={workspace.id}"
+    response = api_client.get(
+        reverse("api:ai_provider:features") + workspace_query,
+        **workspace_headers,
+    )
+    assert response.status_code == HTTP_200_OK
+    assert response.json()[0]["state"] == "inherited"
+    assert response.json()[0]["model"]["id"] == instance_model.id
+
+    response = api_client.put(
+        feature_url + workspace_query,
+        {"mode": "model", "model_id": workspace_model.id},
+        format="json",
+        **workspace_headers,
+    )
+    assert response.status_code == HTTP_200_OK
+    assert response.json()["state"] == "overridden"
+    assert response.json()["model"]["id"] == workspace_model.id
+
+    response = api_client.put(
+        feature_url + workspace_query,
+        {"mode": "disabled"},
+        format="json",
+        **workspace_headers,
+    )
+    assert response.status_code == HTTP_200_OK
+    assert response.json()["state"] == "disabled"
+
+    response = api_client.put(
+        feature_url + workspace_query,
+        {"mode": "inherit"},
+        format="json",
+        **workspace_headers,
+    )
+    assert response.status_code == HTTP_200_OK
+    assert response.json()["state"] == "inherited"
+    assert not AIProviderFeatureSetting.objects.filter(workspace=workspace).exists()
 
 
 @pytest.mark.django_db
@@ -691,18 +779,21 @@ def test_saved_models_are_tested_in_one_request_and_results_are_persisted(
         provider_type="mistral", api_key="never-return-this"
     )
     first = AIProviderModel.objects.create(
-        provider_config=provider, model_identifier="mistral-large"
+        provider_config=provider,
+        model_identifier="mistral-large",
+        feature_types=[AI_PROVIDER_FEATURE_AI_FIELDS],
     )
     second = AIProviderModel.objects.create(
         provider_config=provider,
         model_identifier="mistral-small",
         is_enabled=False,
+        feature_types=[AI_PROVIDER_FEATURE_AI_FIELDS],
     )
 
     with patch(
         "baserow.core.generative_ai.generative_ai_model_types."
         "MistralGenerativeAIModelType.prompt",
-        side_effect=[None, Exception("bad credential never-return-this")],
+        side_effect=["OK", Exception("bad credential never-return-this")],
     ) as prompt:
         response = api_client.post(
             reverse("api:ai_provider:test_models"),
@@ -715,6 +806,9 @@ def test_saved_models_are_tested_in_one_request_and_results_are_persisted(
     results = response.json()["results"]
     assert [result["model_id"] for result in results] == [first.id, second.id]
     assert [result["status"] for result in results] == ["success", "failure"]
+    assert results[0]["feature_results"] == [
+        {"feature_type": "ai_fields", "status": "success", "error": ""}
+    ]
     assert results[1]["error"] == "bad credential [redacted]"
     assert "never-return-this" not in response.content.decode()
     assert prompt.call_count == 2
@@ -731,6 +825,16 @@ def test_saved_models_are_tested_in_one_request_and_results_are_persisted(
     second.refresh_from_db()
     assert first.last_test_status == "success"
     assert second.last_test_status == "failure"
+    assert first.last_test_capabilities == {"text": {"status": "success", "error": ""}}
+    assert second.last_test_capabilities == {
+        "text": {"status": "failure", "error": "bad credential [redacted]"}
+    }
+
+    response = api_client.get(reverse("api:ai_provider:list"), **staff_headers)
+    saved_models = response.json()[0]["models"]
+    assert saved_models[0]["last_test_feature_results"] == [
+        {"feature_type": "ai_fields", "status": "success", "error": ""}
+    ]
 
 
 @pytest.mark.django_db
@@ -741,12 +845,15 @@ def test_a_single_saved_model_uses_the_same_test_endpoint(
         provider_type="mistral", api_key="secret"
     )
     model = AIProviderModel.objects.create(
-        provider_config=provider, model_identifier="mistral-large"
+        provider_config=provider,
+        model_identifier="mistral-large",
+        feature_types=[AI_PROVIDER_FEATURE_AI_FIELDS],
     )
 
     with patch(
         "baserow.core.generative_ai.generative_ai_model_types."
-        "MistralGenerativeAIModelType.prompt"
+        "MistralGenerativeAIModelType.prompt",
+        return_value="OK",
     ):
         response = api_client.post(
             reverse("api:ai_provider:test_models"),

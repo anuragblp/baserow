@@ -5,6 +5,11 @@ from django.test.utils import CaptureQueriesContext
 import pytest
 from rest_framework.status import HTTP_200_OK, HTTP_400_BAD_REQUEST, HTTP_404_NOT_FOUND
 
+from baserow.core.ai_provider.constants import (
+    AI_PROVIDER_FEATURE_KUMA,
+    AI_PROVIDER_FEATURE_MODE_DISABLED,
+    AI_PROVIDER_FEATURE_MODE_MODEL,
+)
 from baserow.core.ai_provider.handler import AIProviderHandler
 from baserow.core.ai_provider.models import (
     AIProviderConfig,
@@ -88,6 +93,48 @@ def test_listing_workspaces_does_not_query_ai_providers_when_feature_is_disabled
         for table in provider_tables
         for query in captured.captured_queries
     )
+
+
+@pytest.mark.django_db
+def test_listing_workspaces_includes_effective_kuma_availability(
+    api_client, data_fixture, settings
+):
+    settings.FEATURE_FLAGS = ["ai-providers"]
+    user, token = data_fixture.create_user_and_token()
+    workspace = data_fixture.create_workspace(user=user)
+    provider = AIProviderConfig.objects.create(
+        provider_type="openai", api_key="instance-secret"
+    )
+    model = AIProviderModel.objects.create(
+        provider_config=provider,
+        model_identifier="kuma-model",
+        feature_types=[AI_PROVIDER_FEATURE_KUMA],
+    )
+    AIProviderHandler.update_feature_setting(
+        AI_PROVIDER_FEATURE_KUMA,
+        AI_PROVIDER_FEATURE_MODE_MODEL,
+        model=model,
+    )
+    headers = {"HTTP_AUTHORIZATION": f"JWT {token}"}
+
+    response = api_client.get(reverse("api:workspaces:list"), **headers)
+
+    assert response.status_code == HTTP_200_OK
+    assert response.json()[0]["ai_features"]["kuma"] == {
+        "is_enabled": True,
+        "state": "inherited",
+    }
+
+    AIProviderHandler.update_feature_setting(
+        AI_PROVIDER_FEATURE_KUMA,
+        AI_PROVIDER_FEATURE_MODE_DISABLED,
+        workspace=workspace,
+    )
+    response = api_client.get(reverse("api:workspaces:list"), **headers)
+    assert response.json()[0]["ai_features"]["kuma"] == {
+        "is_enabled": False,
+        "state": "disabled",
+    }
 
 
 @pytest.mark.django_db

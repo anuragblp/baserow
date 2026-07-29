@@ -41,7 +41,10 @@ export default {
       )
     },
     isConfigured() {
-      return !!this.$config.public.baserowEnterpriseAssistantLlmModel
+      return (
+        this.workspace.ai_features?.kuma?.is_enabled ??
+        !!this.$config.public.baserowEnterpriseAssistantLlmModel
+      )
     },
   },
   mounted() {

@@ -97,16 +97,19 @@ def get_formula_generator(
             )
             from baserow_enterprise.assistant.model_profiles import (
                 UTILITY,
+                get_assistant_model,
                 get_model_settings,
                 get_model_string,
             )
 
-            model = get_model_string()
+            workspace = getattr(context, "workspace", None)
+            model_name = get_model_string(workspace=workspace)
+            model = get_assistant_model(workspace=workspace)
             try:
                 result = formula_agent.run_sync(
                     user_prompt,
                     model=model,
-                    model_settings=get_model_settings(model, UTILITY),
+                    model_settings=get_model_settings(model_name, UTILITY),
                 )
             except Exception as exc:
                 feedback += f"Formula agent error: {str(exc)}\n"
