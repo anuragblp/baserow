@@ -199,7 +199,8 @@ class BaseFormulaContext(FormulaContext, ABC):
     path resolution.
     """
 
-    def __init__(self):
+    def __init__(self, workspace=None):
+        self.workspace = workspace
         self.context: dict[str, Any] = {}
         self.context_metadata: dict[str, Any] = {}
         super().__init__()

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 from functools import cached_property
+from inspect import signature
 from typing import TYPE_CHECKING, Any, Literal, Optional, get_args, get_origin
 
 from django.db.models import Q
@@ -393,6 +394,7 @@ class GenerativeAIModelType(Instance):
         workspace: Optional[Workspace],
         key: str,
         settings_override: Optional[dict[str, Any]] = None,
+        feature_type: str | None = None,
     ) -> tuple[bool, Any]:
         """
         Resolve a non-environment setting and report whether it is authoritative.
@@ -453,6 +455,7 @@ class GenerativeAIModelType(Instance):
                     model.model_identifier
                     for model in workspace_model_rows
                     if model.is_enabled
+                    and (feature_type is None or feature_type in model.feature_types)
                 ]
 
             instance_models = []
@@ -465,6 +468,7 @@ class GenerativeAIModelType(Instance):
                     model.model_identifier
                     for model in instance_provider.models.all()
                     if model.is_enabled
+                    and (feature_type is None or feature_type in model.feature_types)
                     and model.model_identifier not in overridden_identifiers
                 ]
             effective_models = workspace_models + instance_models
@@ -698,6 +702,7 @@ class GenerativeAIModelType(Instance):
         self,
         workspace: Optional[Workspace] = None,
         settings_override: Optional[dict[str, Any]] = None,
+        feature_type: str | None = None,
     ) -> list[str]:
         """
         Return the list of enabled model names for this provider.
@@ -708,6 +713,24 @@ class GenerativeAIModelType(Instance):
         """
 
         return []
+
+    def get_enabled_models_for_feature(
+        self,
+        feature_type: str,
+        workspace: Optional[Workspace] = None,
+        settings_override: Optional[dict[str, Any]] = None,
+    ) -> list[str]:
+        """Return feature-filtered models while supporting older registry types."""
+
+        parameters = signature(self.get_enabled_models).parameters
+        kwargs = {}
+        if "workspace" in parameters:
+            kwargs["workspace"] = workspace
+        if "settings_override" in parameters:
+            kwargs["settings_override"] = settings_override
+        if "feature_type" in parameters:
+            kwargs["feature_type"] = feature_type
+        return self.get_enabled_models(**kwargs)
 
     def get_ai_model(
         self,
@@ -933,13 +956,22 @@ class GenerativeAIModelTypeRegistry(Registry):
     does_not_exist_exception_class = GenerativeAITypeDoesNotExist
 
     def get_enabled_models_per_type(
-        self, workspace: Optional[Workspace] = None
+        self,
+        workspace: Optional[Workspace] = None,
+        feature_type: str | None = None,
     ) -> dict[str, list[str]]:
-        return {
-            key: model_type.get_enabled_models(workspace)
-            for key, model_type in self.registry.items()
-            if model_type.is_enabled(workspace)
-        }
+        result = {}
+        for key, model_type in self.registry.items():
+            models = (
+                model_type.get_enabled_models_for_feature(
+                    feature_type, workspace=workspace
+                )
+                if feature_type is not None
+                else model_type.get_enabled_models(workspace)
+            )
+            if models and model_type.is_enabled(workspace):
+                result[key] = models
+        return result
 
     def prefetch_workspace_configuration(self, workspace_ids: list[int]) -> None:
         """

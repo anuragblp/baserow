@@ -1,4 +1,5 @@
 from unittest.mock import MagicMock, patch
+from uuid import uuid4
 
 from django.test.utils import override_settings
 
@@ -7,6 +8,13 @@ from asgiref.sync import async_to_sync
 from pydantic_ai.messages import PartStartEvent
 from pydantic_ai.messages import TextPart as PaiTextPart
 
+from baserow.core.ai_provider.constants import (
+    AI_PROVIDER_FEATURE_KUMA,
+    AI_PROVIDER_FEATURE_MODE_DISABLED,
+    AI_PROVIDER_FEATURE_MODE_MODEL,
+)
+from baserow.core.ai_provider.handler import AIProviderHandler
+from baserow.core.ai_provider.models import AIProviderConfig, AIProviderModel
 from baserow_enterprise.assistant.agents import dynamic_license_tier
 from baserow_enterprise.assistant.assistant import (
     Assistant,
@@ -15,6 +23,11 @@ from baserow_enterprise.assistant.assistant import (
     get_model_string,
 )
 from baserow_enterprise.assistant.deps import AssistantDeps
+from baserow_enterprise.assistant.exceptions import (
+    AssistantConfiguredModelNotAvailableError,
+    AssistantModelNotSupportedError,
+)
+from baserow_enterprise.assistant.model_profiles import check_lm_ready_or_raise
 from baserow_enterprise.assistant.models import AssistantChat, AssistantChatMessage
 from baserow_enterprise.assistant.prompts import AGENT_SYSTEM_PROMPT
 from baserow_enterprise.assistant.types import (
@@ -809,6 +822,7 @@ class TestAssistantCancellation:
         assert cache_key == f"assistant:chat:{chat.uuid}:cancelled"
 
 
+@pytest.mark.django_db
 class TestGetModelString:
     """Test the model string conversion logic."""
 
@@ -826,3 +840,121 @@ class TestGetModelString:
 
     def test_explicit_model_overrides_setting(self):
         assert get_model_string("groq/custom-model") == "groq:custom-model"
+
+    def test_uses_instance_model_and_workspace_override(self, data_fixture, settings):
+        settings.FEATURE_FLAGS = ["ai-providers"]
+        workspace = data_fixture.create_workspace()
+        instance_provider = AIProviderConfig.objects.create(
+            provider_type="openai", api_key="instance-key"
+        )
+        instance_model = AIProviderModel.objects.create(
+            provider_config=instance_provider,
+            model_identifier="instance-model",
+            feature_types=[AI_PROVIDER_FEATURE_KUMA],
+        )
+        workspace_provider = AIProviderConfig.objects.create(
+            workspace=workspace,
+            provider_type="anthropic",
+            api_key="workspace-key",
+        )
+        workspace_model = AIProviderModel.objects.create(
+            provider_config=workspace_provider,
+            model_identifier="workspace-model",
+            feature_types=[AI_PROVIDER_FEATURE_KUMA],
+        )
+        AIProviderHandler.update_feature_setting(
+            AI_PROVIDER_FEATURE_KUMA,
+            AI_PROVIDER_FEATURE_MODE_MODEL,
+            model=instance_model,
+        )
+
+        assert get_model_string(workspace=workspace) == "openai:instance-model"
+
+        AIProviderHandler.update_feature_setting(
+            AI_PROVIDER_FEATURE_KUMA,
+            AI_PROVIDER_FEATURE_MODE_MODEL,
+            workspace=workspace,
+            model=workspace_model,
+        )
+        assert get_model_string(workspace=workspace) == "anthropic:workspace-model"
+
+    def test_workspace_can_disable_kuma(self, data_fixture, settings):
+        settings.FEATURE_FLAGS = ["ai-providers"]
+        workspace = data_fixture.create_workspace()
+        AIProviderHandler.update_feature_setting(
+            AI_PROVIDER_FEATURE_KUMA,
+            AI_PROVIDER_FEATURE_MODE_DISABLED,
+            workspace=workspace,
+        )
+
+        with pytest.raises(AssistantModelNotSupportedError, match="disabled"):
+            get_model_string(workspace=workspace)
+
+    def test_database_model_readiness_failure_has_database_specific_error(
+        self, data_fixture, settings
+    ):
+        settings.FEATURE_FLAGS = ["ai-providers"]
+        workspace = data_fixture.create_workspace()
+        provider = AIProviderConfig.objects.create(
+            provider_type="openai", api_key="database-key"
+        )
+        model = AIProviderModel.objects.create(
+            provider_config=provider,
+            model_identifier="instance-model",
+            feature_types=[AI_PROVIDER_FEATURE_KUMA],
+        )
+        AIProviderHandler.update_feature_setting(
+            AI_PROVIDER_FEATURE_KUMA,
+            AI_PROVIDER_FEATURE_MODE_MODEL,
+            model=model,
+        )
+
+        with patch(
+            "baserow.core.generative_ai.capabilities.Agent.run_sync",
+            side_effect=RuntimeError("provider rejected the request"),
+        ):
+            with pytest.raises(
+                AssistantConfiguredModelNotAvailableError,
+                match="openai:instance-model",
+            ):
+                check_lm_ready_or_raise(workspace)
+
+    def test_database_model_readiness_is_cached_per_configuration(
+        self, data_fixture, settings
+    ):
+        settings.FEATURE_FLAGS = ["ai-providers"]
+        workspace = data_fixture.create_workspace()
+        provider = AIProviderConfig.objects.create(
+            provider_type="openai", api_key="database-key"
+        )
+        identifier = f"model-{uuid4().hex}"
+        model = AIProviderModel.objects.create(
+            provider_config=provider,
+            model_identifier=identifier,
+            feature_types=[AI_PROVIDER_FEATURE_KUMA],
+        )
+        AIProviderHandler.update_feature_setting(
+            AI_PROVIDER_FEATURE_KUMA,
+            AI_PROVIDER_FEATURE_MODE_MODEL,
+            model=model,
+        )
+
+        with (
+            patch(
+                "baserow_enterprise.assistant.model_profiles.get_assistant_model"
+            ) as get_assistant_model,
+            patch(
+                "baserow_enterprise.assistant.model_profiles."
+                "test_model_text_and_tool_calling"
+            ) as test_model,
+        ):
+            check_lm_ready_or_raise(workspace)
+            check_lm_ready_or_raise(workspace)
+
+            model = AIProviderHandler.update_model(
+                model, model_identifier=f"{identifier}-updated"
+            )
+            check_lm_ready_or_raise(workspace)
+
+        assert get_assistant_model.call_count == 2
+        assert test_model.call_count == 2

@@ -215,7 +215,13 @@ def create_eval_assistant(user, workspace, max_iters=15, model=None):
 
     # Build the single-agent toolset (navigation + core + database + automation)
     toolset, db_manifest, app_manifest, auto_manifest, explain_manifest = (
-        assistant_tool_registry.build_toolset(user, workspace, model, deps)
+        assistant_tool_registry.build_toolset(
+            user=user,
+            workspace=workspace,
+            model=model,
+            model_name=model,
+            deps=deps,
+        )
     )
     deps.database_manifest = db_manifest
     deps.application_manifest = app_manifest

@@ -170,8 +170,7 @@ async def _search_user_docs_impl(
 ) -> dict[str, Any]:
     """Inner implementation of search_user_docs, separated for error handling."""
 
-    from baserow_enterprise.assistant.model_profiles import get_model_string
-    from baserow_enterprise.assistant.retrying_model import _resolve_model
+    from baserow_enterprise.assistant.model_profiles import get_assistant_model
 
     @sync_to_async
     def _search(question: str) -> list[KnowledgeBaseChunk]:
@@ -203,7 +202,7 @@ async def _search_user_docs_impl(
     )
 
     agent_result = await search_docs_agent.run(
-        prompt, model=_resolve_model(get_model_string())
+        prompt, model=get_assistant_model(workspace=ctx.deps.workspace)
     )
     prediction = agent_result.output
 

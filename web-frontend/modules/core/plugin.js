@@ -161,6 +161,7 @@ export default defineNuxtPlugin({
     registry.registerNamespace('appAuthProvider')
     registry.registerNamespace('roles')
     registry.registerNamespace('generativeAIModel')
+    registry.registerNamespace('aiProviderModelFeature')
     registry.registerNamespace('onboarding')
     registry.registerNamespace('guidedTour')
     registry.registerNamespace('admin')

@@ -9,6 +9,7 @@ from baserow.contrib.database.rows.runtime_formula_contexts import (
     HumanReadableRowContext,
 )
 from baserow.contrib.database.table.models import Table
+from baserow.core.ai_provider.constants import AI_PROVIDER_FEATURE_AI_FIELDS
 from baserow.core.db import specific_iterator
 from baserow.core.formula import resolve_formula
 from baserow.core.formula.registries import formula_runtime_function_registry
@@ -46,7 +47,9 @@ class AIFieldHandler:
             ai_field.ai_generative_ai_type
         )
         workspace = ai_field.table.database.workspace
-        ai_models = generative_ai_model_type.get_enabled_models(workspace=workspace)
+        ai_models = generative_ai_model_type.get_enabled_models_for_feature(
+            AI_PROVIDER_FEATURE_AI_FIELDS, workspace=workspace
+        )
 
         if ai_field.ai_generative_ai_model not in ai_models:
             raise ModelDoesNotBelongToType(model_name=ai_field.ai_generative_ai_model)
@@ -75,8 +78,9 @@ class AIFieldHandler:
         """
 
         generative_ai_model_type = generative_ai_model_type_registry.get(ai_type)
-        ai_models = generative_ai_model_type.get_enabled_models(
-            table.database.workspace
+        ai_models = generative_ai_model_type.get_enabled_models_for_feature(
+            AI_PROVIDER_FEATURE_AI_FIELDS,
+            workspace=table.database.workspace,
         )
 
         if ai_model not in ai_models:

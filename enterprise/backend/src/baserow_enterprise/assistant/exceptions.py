@@ -10,6 +10,10 @@ class AssistantModelNotSupportedError(AssistantException):
     pass
 
 
+class AssistantConfiguredModelNotAvailableError(AssistantModelNotSupportedError):
+    """Raised when Kuma's database-selected model cannot serve a request."""
+
+
 class AssistantChatMessagePredictionDoesNotExist(AssistantException):
     pass
 

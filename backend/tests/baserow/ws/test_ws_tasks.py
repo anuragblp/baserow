@@ -10,6 +10,9 @@ from channels.testing import WebsocketCommunicator
 
 from baserow.config.asgi import application
 from baserow.core.ai_provider.handler import AIProviderHandler
+from baserow.core.ai_provider.registries import (
+    ai_provider_model_feature_type_registry,
+)
 from baserow.core.models import WORKSPACE_USER_PERMISSION_MEMBER
 from baserow.ws.tasks import (
     broadcast_ai_provider_update,
@@ -51,6 +54,9 @@ def test_ai_provider_update_payloads_are_complete_and_permission_scoped(
 
     payload_map = mock_broadcast.call_args.args[0]
     workspace_key = str(workspace.id)
+    expected_ai_features = (
+        ai_provider_model_feature_type_registry.get_workspace_availability(workspace)
+    )
 
     assert str(outsider.id) not in payload_map
     assert payload_map[str(member.id)] == {
@@ -59,6 +65,7 @@ def test_ai_provider_update_payloads_are_complete_and_permission_scoped(
         "generative_ai_models_enabled_by_workspace": {
             workspace_key: {"openai": ["gpt-5"]}
         },
+        "ai_features_by_workspace": {workspace_key: expected_ai_features},
     }
 
     admin_payload = payload_map[str(admin.id)]
@@ -68,6 +75,12 @@ def test_ai_provider_update_payloads_are_complete_and_permission_scoped(
     workspace_providers = admin_payload["ai_providers_by_workspace"][workspace_key]
     assert workspace_providers[0]["provider_type"] == "openai"
     assert workspace_providers[0]["extra_settings"] == {}
+    workspace_feature_settings = admin_payload[
+        "ai_provider_feature_settings_by_workspace"
+    ][workspace_key]
+    assert [setting["feature_type"] for setting in workspace_feature_settings] == [
+        "kuma"
+    ]
 
     staff_payload = payload_map[str(staff.id)]
     assert "generative_ai_models_enabled_by_workspace" not in staff_payload
@@ -75,6 +88,10 @@ def test_ai_provider_update_payloads_are_complete_and_permission_scoped(
     assert staff_payload["instance_ai_providers"][0]["extra_settings"] == {
         "organization": "instance-organization"
     }
+    assert [
+        setting["feature_type"]
+        for setting in staff_payload["instance_ai_provider_feature_settings"]
+    ] == ["kuma"]
 
 
 @pytest.mark.asyncio

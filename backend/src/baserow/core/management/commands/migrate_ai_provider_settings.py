@@ -1,12 +1,21 @@
 from typing import Any
 
-from django.core.management.base import BaseCommand
+from django.conf import settings
+from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 
-from baserow.core.ai_provider.constants import PROVIDER_ENVIRONMENT_SETTINGS
+from baserow.core.ai_provider.constants import (
+    AI_PROVIDER_FEATURE_AI_FIELDS,
+    AI_PROVIDER_FEATURE_KUMA,
+    PROVIDER_ENVIRONMENT_SETTINGS,
+)
 from baserow.core.ai_provider.exceptions import InvalidAIProviderSettings
 from baserow.core.ai_provider.handler import AIProviderHandler
-from baserow.core.ai_provider.models import AIProviderConfig
+from baserow.core.ai_provider.models import (
+    AIProviderConfig,
+    AIProviderFeatureSetting,
+    AIProviderModel,
+)
 from baserow.core.ai_provider.provider_types import (
     get_environment_provider_values,
     get_legacy_workspace_provider_values,
@@ -46,13 +55,24 @@ class Command(BaseCommand):
         should_apply = options["apply"]
         if scope == INSTANCE_SCOPE:
             planned, skipped_count = self._plan_instance_import()
+            kuma_plan, kuma_error = self._plan_kuma_import(planned)
         else:
             planned, skipped_count = self._plan_workspace_import()
+            kuma_plan, kuma_error = None, None
 
-        if scope == INSTANCE_SCOPE and not planned and not skipped_count:
+        if (
+            scope == INSTANCE_SCOPE
+            and not planned
+            and not skipped_count
+            and kuma_plan is None
+            and kuma_error is None
+        ):
             self._report_unconfigured_instance_settings()
             if not should_apply:
                 return
+
+        if kuma_error is not None and should_apply:
+            raise CommandError(kuma_error)
 
         if not should_apply:
             self.stdout.write(
@@ -66,6 +86,7 @@ class Command(BaseCommand):
             return
 
         imported_count = 0
+        kuma_imported = False
         with transaction.atomic():
             for values in planned:
                 workspace = values["workspace"]
@@ -80,17 +101,43 @@ class Command(BaseCommand):
                     api_key=values["api_key"],
                     extra_settings=values["extra_settings"],
                     models_data=[
-                        {"model_identifier": identifier}
+                        {
+                            "model_identifier": identifier,
+                            "feature_types": [AI_PROVIDER_FEATURE_AI_FIELDS],
+                        }
                         for identifier in values["models"]
                     ],
                 )
                 imported_count += 1
+
+            if kuma_plan is not None:
+                model = AIProviderModel.objects.select_related("provider_config").get(
+                    provider_config__workspace__isnull=True,
+                    provider_config__provider_type=kuma_plan["provider_type"],
+                    model_identifier=kuma_plan["model_identifier"],
+                )
+                if AI_PROVIDER_FEATURE_KUMA not in model.feature_types:
+                    model.feature_types = [
+                        *model.feature_types,
+                        AI_PROVIDER_FEATURE_KUMA,
+                    ]
+                    model.save(update_fields=("feature_types",))
+                AIProviderFeatureSetting.objects.create(
+                    feature_type=AI_PROVIDER_FEATURE_KUMA,
+                    model=model,
+                    is_enabled=True,
+                )
+                kuma_imported = True
 
         self.stdout.write(
             self.style.SUCCESS(
                 f"Imported {imported_count} missing {scope} provider(s)."
             )
         )
+        if kuma_imported:
+            self.stdout.write(
+                self.style.SUCCESS("Imported the legacy Kuma model selection.")
+            )
 
     def _plan_instance_import(self) -> tuple[list[dict[str, Any]], int]:
         existing_by_type = {
@@ -263,6 +310,100 @@ class Command(BaseCommand):
             differences.append("database provider is disabled")
 
         return "; ".join(differences) or f"matches {incoming_label}"
+
+    def _plan_kuma_import(
+        self, planned_providers: list[dict[str, Any]]
+    ) -> tuple[dict[str, str] | None, str | None]:
+        existing_setting = (
+            AIProviderFeatureSetting.objects.filter(
+                workspace__isnull=True,
+                feature_type=AI_PROVIDER_FEATURE_KUMA,
+            )
+            .select_related("model__provider_config")
+            .first()
+        )
+        if existing_setting is not None:
+            if not existing_setting.is_enabled:
+                self.stdout.write(
+                    self.style.WARNING(
+                        "Kuma: keeping the existing disabled instance setting."
+                    )
+                )
+                return None, None
+            model = existing_setting.model
+            if (
+                model is not None
+                and model.is_enabled
+                and model.provider_config.is_active
+                and model.provider_config.workspace_id is None
+                and AI_PROVIDER_FEATURE_KUMA in model.feature_types
+            ):
+                self.stdout.write(
+                    self.style.WARNING(
+                        "Kuma: keeping the existing database model selection."
+                    )
+                )
+                return None, None
+            message = "Kuma: the existing database model selection is unusable."
+            self.stdout.write(self.style.ERROR(message))
+            return None, message
+
+        raw_model = getattr(
+            settings, "BASEROW_ENTERPRISE_ASSISTANT_LLM_MODEL", ""
+        ).strip()
+        if not raw_model:
+            return None, None
+
+        provider_type, model_identifier = self._split_legacy_model(raw_model)
+        planned_provider = next(
+            (
+                values
+                for values in planned_providers
+                if values["provider_type"] == provider_type
+            ),
+            None,
+        )
+        if planned_provider is not None:
+            is_available = model_identifier in planned_provider["models"]
+        else:
+            is_available = AIProviderModel.objects.filter(
+                provider_config__workspace__isnull=True,
+                provider_config__provider_type=provider_type,
+                provider_config__is_active=True,
+                model_identifier=model_identifier,
+                is_enabled=True,
+            ).exists()
+
+        if not is_available:
+            message = (
+                "Kuma: the legacy model cannot be selected because an active "
+                f"instance model '{provider_type}:{model_identifier}' is not "
+                "available."
+            )
+            self.stdout.write(self.style.ERROR(message))
+            return None, message
+
+        self.stdout.write(
+            f"Kuma: select the instance model {provider_type}:{model_identifier}."
+        )
+        return {
+            "provider_type": provider_type,
+            "model_identifier": model_identifier,
+        }, None
+
+    @staticmethod
+    def _split_legacy_model(value: str) -> tuple[str, str]:
+        slash_position = value.find("/")
+        colon_position = value.find(":")
+        if slash_position != -1 and (
+            colon_position == -1 or slash_position < colon_position
+        ):
+            provider_type, model_identifier = value.split("/", 1)
+        elif colon_position != -1:
+            provider_type, model_identifier = value.split(":", 1)
+        else:
+            provider_type, model_identifier = "openai", value
+        return provider_type, model_identifier
 
     def _report_unconfigured_instance_settings(self) -> None:
         self.stdout.write(

@@ -892,6 +892,7 @@ def generate_formula(
     """
     from baserow_enterprise.assistant.model_profiles import (
         UTILITY,
+        get_assistant_model,
         get_model_settings,
         get_model_string,
     )
@@ -917,11 +918,12 @@ def generate_formula(
         description, database_tables_schema, formula_docs
     )
 
-    model = get_model_string()
+    model_name = get_model_string(workspace=workspace)
+    model = get_assistant_model(workspace=workspace)
     agent_result = formula_generation_agent.run_sync(
         prompt,
         model=model,
-        model_settings=get_model_settings(model, UTILITY),
+        model_settings=get_model_settings(model_name, UTILITY),
         toolsets=[formula_toolset],
         usage_limits=UsageLimits(request_limit=20),
     )

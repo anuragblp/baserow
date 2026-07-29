@@ -61,6 +61,40 @@ def test_database_provider_is_authoritative_when_enabled(settings):
 
 
 @pytest.mark.django_db
+def test_models_can_be_reserved_for_individual_ai_features(settings):
+    settings.FEATURE_FLAGS = ["ai-providers"]
+    provider = AIProviderConfig.objects.create(
+        provider_type="openai", api_key="database-key"
+    )
+    AIProviderModel.objects.create(
+        provider_config=provider,
+        model_identifier="shared-model",
+        feature_types=["ai_fields", "kuma"],
+    )
+    AIProviderModel.objects.create(
+        provider_config=provider,
+        model_identifier="kuma-only-model",
+        feature_types=["kuma"],
+    )
+    AIProviderModel.objects.create(
+        provider_config=provider,
+        model_identifier="ai-field-only-model",
+        feature_types=["ai_fields"],
+    )
+
+    model_type = OpenAIGenerativeAIModelType()
+
+    assert model_type.get_enabled_models(feature_type="ai_fields") == [
+        "shared-model",
+        "ai-field-only-model",
+    ]
+    assert model_type.get_enabled_models(feature_type="kuma") == [
+        "shared-model",
+        "kuma-only-model",
+    ]
+
+
+@pytest.mark.django_db
 def test_database_provider_resolution_is_cached_per_request(settings):
     settings.FEATURE_FLAGS = ["ai-providers"]
     provider = AIProviderConfig.objects.create(

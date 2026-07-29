@@ -7,6 +7,10 @@ from rest_framework import serializers
 from baserow.api.mixins import UnknownFieldRaisesExceptionSerializerMixin
 from baserow.api.two_factor_auth.serializers import TwoFactorAuthSerializer
 from baserow.api.user.registries import member_data_registry
+from baserow.core.ai_provider.constants import AI_PROVIDER_FEATURE_AI_FIELDS
+from baserow.core.ai_provider.registries import (
+    ai_provider_model_feature_type_registry,
+)
 from baserow.core.generative_ai.registries import generative_ai_model_type_registry
 from baserow.core.models import WorkspaceUser
 
@@ -145,10 +149,17 @@ class WorkspaceUserWorkspaceSerializer(serializers.Serializer):
     generative_ai_models_enabled = serializers.SerializerMethodField(
         read_only=True, help_text="Generative AI models available in this workspace."
     )
+    ai_features = serializers.SerializerMethodField(read_only=True)
 
     def get_generative_ai_models_enabled(self, object):
         return generative_ai_model_type_registry.get_enabled_models_per_type(
-            workspace=object.workspace
+            workspace=object.workspace,
+            feature_type=AI_PROVIDER_FEATURE_AI_FIELDS,
+        )
+
+    def get_ai_features(self, object):
+        return ai_provider_model_feature_type_registry.get_workspace_availability(
+            object.workspace
         )
 
 

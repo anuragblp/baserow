@@ -4,8 +4,20 @@ from django.db import IntegrityError
 from django.utils import timezone
 
 import pytest
+from pydantic_ai.models.test import TestModel
 
+from baserow.core.ai_provider.constants import (
+    AI_PROVIDER_FEATURE_AI_FIELDS,
+    AI_PROVIDER_FEATURE_KUMA,
+    AI_PROVIDER_FEATURE_MODE_DISABLED,
+    AI_PROVIDER_FEATURE_MODE_INHERIT,
+    AI_PROVIDER_FEATURE_MODE_MODEL,
+    AI_PROVIDER_MODEL_CAPABILITY_TEXT,
+    AI_PROVIDER_MODEL_CAPABILITY_TOOLS,
+)
 from baserow.core.ai_provider.exceptions import (
+    AIProviderFeatureModelNotAvailable,
+    AIProviderModelInUse,
     AIProviderTypeAlreadyConfigured,
     InvalidAIProviderSettings,
 )
@@ -14,6 +26,9 @@ from baserow.core.ai_provider.handler import (
     WorkspaceAIProviderConfig,
 )
 from baserow.core.ai_provider.models import AIProviderConfig, AIProviderModel
+from baserow.core.generative_ai.generative_ai_model_types import (
+    MistralGenerativeAIModelType,
+)
 
 
 @pytest.mark.django_db
@@ -164,6 +179,190 @@ def test_models_require_their_own_provider_credentials(data_fixture):
 
 
 @pytest.mark.django_db
+def test_changing_provider_connection_clears_stale_model_test_results():
+    provider = AIProviderConfig.objects.create(
+        provider_type="openai",
+        api_key="old-key",
+        extra_settings={"organization": "old-org"},
+    )
+    model = AIProviderModel.objects.create(
+        provider_config=provider,
+        model_identifier="test-model",
+        last_test_at=timezone.now(),
+        last_test_status=AIProviderModel.TestStatus.SUCCESS,
+        last_test_error="",
+        last_test_capabilities={
+            AI_PROVIDER_MODEL_CAPABILITY_TEXT: {
+                "status": AIProviderModel.TestStatus.SUCCESS,
+                "error": "",
+            }
+        },
+    )
+
+    AIProviderHandler.update_provider(
+        provider,
+        api_key="new-key",
+        extra_settings={"organization": "new-org"},
+    )
+
+    model.refresh_from_db()
+    assert model.last_test_at is None
+    assert model.last_test_status is None
+    assert model.last_test_error == ""
+    assert model.last_test_capabilities == {}
+
+
+@pytest.mark.django_db
+def test_changing_model_identifier_clears_stale_test_result():
+    provider = AIProviderConfig.objects.create(provider_type="openai", api_key="key")
+    model = AIProviderModel.objects.create(
+        provider_config=provider,
+        model_identifier="old-model",
+        last_test_at=timezone.now(),
+        last_test_status=AIProviderModel.TestStatus.FAILURE,
+        last_test_error="Old failure",
+        last_test_capabilities={
+            AI_PROVIDER_MODEL_CAPABILITY_TEXT: {
+                "status": AIProviderModel.TestStatus.FAILURE,
+                "error": "Old failure",
+            }
+        },
+    )
+
+    model = AIProviderHandler.update_model(model, model_identifier="new-model")
+
+    assert model.last_test_at is None
+    assert model.last_test_status is None
+    assert model.last_test_error == ""
+    assert model.last_test_capabilities == {}
+
+
+@pytest.mark.django_db
+def test_changing_model_features_clears_stale_test_result():
+    provider = AIProviderConfig.objects.create(provider_type="openai", api_key="key")
+    model = AIProviderModel.objects.create(
+        provider_config=provider,
+        model_identifier="model",
+        feature_types=[AI_PROVIDER_FEATURE_AI_FIELDS],
+        last_test_at=timezone.now(),
+        last_test_status=AIProviderModel.TestStatus.SUCCESS,
+        last_test_capabilities={
+            AI_PROVIDER_MODEL_CAPABILITY_TEXT: {
+                "status": AIProviderModel.TestStatus.SUCCESS,
+                "error": "",
+            }
+        },
+    )
+
+    model = AIProviderHandler.update_model(
+        model,
+        feature_types=[AI_PROVIDER_FEATURE_AI_FIELDS, AI_PROVIDER_FEATURE_KUMA],
+    )
+
+    assert model.last_test_at is None
+    assert model.last_test_status is None
+    assert model.last_test_error == ""
+    assert model.last_test_capabilities == {}
+
+
+def test_text_and_tools_probe_requires_a_real_tool_call():
+    model_type = MistralGenerativeAIModelType()
+
+    with patch.object(
+        model_type,
+        "get_ai_model",
+        return_value=TestModel(call_tools=[], custom_output_text="OK"),
+    ):
+        results = AIProviderHandler._test_text_and_tools(
+            model_type,
+            "model",
+            settings_override={},
+            secret_values=[],
+        )
+
+    assert results == {
+        AI_PROVIDER_MODEL_CAPABILITY_TEXT: {
+            "status": AIProviderModel.TestStatus.SUCCESS,
+            "error": "",
+        },
+        AI_PROVIDER_MODEL_CAPABILITY_TOOLS: {
+            "status": AIProviderModel.TestStatus.FAILURE,
+            "error": "The model did not call the compatibility test tool.",
+        },
+    }
+
+
+def test_text_and_tools_probe_passes_when_the_model_calls_the_tool():
+    model_type = MistralGenerativeAIModelType()
+
+    with patch.object(
+        model_type,
+        "get_ai_model",
+        return_value=TestModel(call_tools="all"),
+    ):
+        results = AIProviderHandler._test_text_and_tools(
+            model_type,
+            "model",
+            settings_override={},
+            secret_values=[],
+        )
+
+    assert results == {
+        AI_PROVIDER_MODEL_CAPABILITY_TEXT: {
+            "status": AIProviderModel.TestStatus.SUCCESS,
+            "error": "",
+        },
+        AI_PROVIDER_MODEL_CAPABILITY_TOOLS: {
+            "status": AIProviderModel.TestStatus.SUCCESS,
+            "error": "",
+        },
+    }
+
+
+def test_model_test_derives_each_feature_result_from_shared_capabilities():
+    capability_results = {
+        AI_PROVIDER_MODEL_CAPABILITY_TEXT: {
+            "status": AIProviderModel.TestStatus.SUCCESS,
+            "error": "",
+        },
+        AI_PROVIDER_MODEL_CAPABILITY_TOOLS: {
+            "status": AIProviderModel.TestStatus.FAILURE,
+            "error": "Tool calling is unavailable.",
+        },
+    }
+
+    with patch.object(
+        AIProviderHandler,
+        "_test_text_and_tools",
+        return_value=capability_results,
+    ) as test_text_and_tools:
+        result = AIProviderHandler._test_model(
+            "mistral",
+            "model",
+            settings_override={"api_key": "secret", "models": ["model"]},
+            secret_values=["secret"],
+            model_id=1,
+            feature_types=[AI_PROVIDER_FEATURE_AI_FIELDS, AI_PROVIDER_FEATURE_KUMA],
+        )
+
+    test_text_and_tools.assert_called_once()
+    assert result["status"] == AIProviderModel.TestStatus.FAILURE
+    assert result["error"] == "Tool calling is unavailable."
+    assert result["feature_results"] == [
+        {
+            "feature_type": AI_PROVIDER_FEATURE_AI_FIELDS,
+            "status": AIProviderModel.TestStatus.SUCCESS,
+            "error": "",
+        },
+        {
+            "feature_type": AI_PROVIDER_FEATURE_KUMA,
+            "status": AIProviderModel.TestStatus.FAILURE,
+            "error": "Tool calling is unavailable.",
+        },
+    ]
+
+
+@pytest.mark.django_db
 def test_model_test_uses_a_complete_provider_settings_override(data_fixture):
     workspace = data_fixture.create_workspace()
     provider = AIProviderConfig.objects.create(
@@ -180,6 +379,16 @@ def test_model_test_uses_a_complete_provider_settings_override(data_fixture):
         "status": "success",
         "error": "",
         "tested_at": timezone.now(),
+        "capability_results": {
+            AI_PROVIDER_MODEL_CAPABILITY_TEXT: {"status": "success", "error": ""}
+        },
+        "feature_results": [
+            {
+                "feature_type": AI_PROVIDER_FEATURE_AI_FIELDS,
+                "status": "success",
+                "error": "",
+            }
+        ],
     }
 
     with patch.object(AIProviderHandler, "_test_model", return_value=result) as test:
@@ -191,3 +400,98 @@ def test_model_test_uses_a_complete_provider_settings_override(data_fixture):
         "organization": "workspace-org",
         "base_url": None,
     }
+
+
+@pytest.mark.django_db
+def test_kuma_model_selection_inherits_overrides_and_disables(data_fixture):
+    workspace = data_fixture.create_workspace()
+    instance_provider = AIProviderConfig.objects.create(
+        provider_type="openai", api_key="instance-key"
+    )
+    instance_model = AIProviderModel.objects.create(
+        provider_config=instance_provider,
+        model_identifier="instance-model",
+        feature_types=[AI_PROVIDER_FEATURE_KUMA],
+    )
+    workspace_provider = AIProviderConfig.objects.create(
+        workspace=workspace,
+        provider_type="anthropic",
+        api_key="workspace-key",
+    )
+    workspace_model = AIProviderModel.objects.create(
+        provider_config=workspace_provider,
+        model_identifier="workspace-model",
+        feature_types=[AI_PROVIDER_FEATURE_KUMA],
+    )
+
+    AIProviderHandler.update_feature_setting(
+        AI_PROVIDER_FEATURE_KUMA,
+        AI_PROVIDER_FEATURE_MODE_MODEL,
+        model=instance_model,
+    )
+    inherited = AIProviderHandler.list_feature_settings(workspace)[0]
+    assert inherited["mode"] == AI_PROVIDER_FEATURE_MODE_INHERIT
+    assert inherited["state"] == "inherited"
+    assert inherited["model"] == instance_model
+
+    overridden = AIProviderHandler.update_feature_setting(
+        AI_PROVIDER_FEATURE_KUMA,
+        AI_PROVIDER_FEATURE_MODE_MODEL,
+        workspace=workspace,
+        model=workspace_model,
+    )
+    assert overridden["state"] == "overridden"
+    assert overridden["model"] == workspace_model
+
+    disabled = AIProviderHandler.update_feature_setting(
+        AI_PROVIDER_FEATURE_KUMA,
+        AI_PROVIDER_FEATURE_MODE_DISABLED,
+        workspace=workspace,
+    )
+    assert disabled["state"] == "disabled"
+    assert disabled["model"] is None
+
+    inherited_again = AIProviderHandler.update_feature_setting(
+        AI_PROVIDER_FEATURE_KUMA,
+        AI_PROVIDER_FEATURE_MODE_INHERIT,
+        workspace=workspace,
+    )
+    assert inherited_again["state"] == "inherited"
+    assert inherited_again["model"] == instance_model
+
+
+@pytest.mark.django_db
+def test_selected_feature_model_cannot_be_made_unusable():
+    provider = AIProviderConfig.objects.create(provider_type="openai", api_key="secret")
+    model = AIProviderModel.objects.create(
+        provider_config=provider,
+        model_identifier="kuma-model",
+        feature_types=[AI_PROVIDER_FEATURE_KUMA],
+    )
+    unavailable_model = AIProviderModel.objects.create(
+        provider_config=provider,
+        model_identifier="ai-field-only-model",
+        feature_types=["ai_fields"],
+    )
+
+    with pytest.raises(AIProviderFeatureModelNotAvailable):
+        AIProviderHandler.update_feature_setting(
+            AI_PROVIDER_FEATURE_KUMA,
+            AI_PROVIDER_FEATURE_MODE_MODEL,
+            model=unavailable_model,
+        )
+
+    AIProviderHandler.update_feature_setting(
+        AI_PROVIDER_FEATURE_KUMA,
+        AI_PROVIDER_FEATURE_MODE_MODEL,
+        model=model,
+    )
+
+    with pytest.raises(AIProviderModelInUse):
+        AIProviderHandler.update_model(model, is_enabled=False)
+    with pytest.raises(AIProviderModelInUse):
+        AIProviderHandler.update_model(model, feature_types=[])
+    with pytest.raises(AIProviderModelInUse):
+        AIProviderHandler.delete_model(model)
+    with pytest.raises(AIProviderModelInUse):
+        AIProviderHandler.delete_provider(provider)

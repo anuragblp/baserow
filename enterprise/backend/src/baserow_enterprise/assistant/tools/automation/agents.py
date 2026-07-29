@@ -73,7 +73,8 @@ def update_workflow_formulas(
     generation agent and writes the results back to the ORM service.
     """
 
-    context = AssistantFormulaContext()
+    orm_trigger, trigger_create = node_mapping[workflow.trigger.ref]
+    context = AssistantFormulaContext(orm_trigger.workflow.automation.workspace)
     generate_formula = get_generate_formulas_tool()
 
     def _build_node_context(orm_node: AutomationNode, node_create):
@@ -99,7 +100,6 @@ def update_workflow_formulas(
             node.update_service_with_formulas(orm_node.service, result)
 
     # Seed context with the trigger
-    orm_trigger, trigger_create = node_mapping[workflow.trigger.ref]
     _build_node_context(orm_trigger, trigger_create)
 
     # Process action nodes in order
@@ -134,11 +134,11 @@ def update_single_node_formulas(
     formulas for the $formula: fields in the update.
     """
 
-    context = AssistantFormulaContext()
+    workflow = orm_node.workflow
+    context = AssistantFormulaContext(workflow.automation.workspace)
     generate_formula = get_generate_formulas_tool()
 
     # Build context from the workflow's existing nodes
-    workflow = orm_node.workflow
     all_nodes = list(workflow.automation_workflow_nodes.all().order_by("id"))
     for wf_node in all_nodes:
         schema = wf_node.service.get_type().generate_schema(wf_node.service.specific)

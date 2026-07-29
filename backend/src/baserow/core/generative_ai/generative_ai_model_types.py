@@ -200,9 +200,10 @@ class BaseOpenAIGenerativeAIModelType(GenerativeAIModelType):
         self,
         workspace: Optional[Workspace] = None,
         settings_override: Optional[dict[str, Any]] = None,
+        feature_type: str | None = None,
     ) -> list[str]:
         configured, value = self.get_configured_setting(
-            workspace, "models", settings_override
+            workspace, "models", settings_override, feature_type
         )
         return value if configured else settings.BASEROW_OPENAI_MODELS
 
@@ -300,9 +301,10 @@ class AnthropicGenerativeAIModelType(GenerativeAIModelType):
         self,
         workspace: Optional[Workspace] = None,
         settings_override: Optional[dict[str, Any]] = None,
+        feature_type: str | None = None,
     ) -> list[str]:
         configured, value = self.get_configured_setting(
-            workspace, "models", settings_override
+            workspace, "models", settings_override, feature_type
         )
         return value if configured else settings.BASEROW_ANTHROPIC_MODELS
 
@@ -361,9 +363,10 @@ class MistralGenerativeAIModelType(GenerativeAIModelType):
         self,
         workspace: Optional[Workspace] = None,
         settings_override: Optional[dict[str, Any]] = None,
+        feature_type: str | None = None,
     ) -> list[str]:
         configured, value = self.get_configured_setting(
-            workspace, "models", settings_override
+            workspace, "models", settings_override, feature_type
         )
         return value if configured else settings.BASEROW_MISTRAL_MODELS
 
@@ -441,9 +444,10 @@ class OllamaGenerativeAIModelType(BaseOpenAIGenerativeAIModelType):
         self,
         workspace: Optional[Workspace] = None,
         settings_override: Optional[dict[str, Any]] = None,
+        feature_type: str | None = None,
     ) -> list[str]:
         configured, value = self.get_configured_setting(
-            workspace, "models", settings_override
+            workspace, "models", settings_override, feature_type
         )
         return value if configured else settings.BASEROW_OLLAMA_MODELS
 
@@ -502,9 +506,10 @@ class OpenRouterGenerativeAIModelType(BaseOpenAIGenerativeAIModelType):
         self,
         workspace: Optional[Workspace] = None,
         settings_override: Optional[dict[str, Any]] = None,
+        feature_type: str | None = None,
     ) -> list[str]:
         configured, value = self.get_configured_setting(
-            workspace, "models", settings_override
+            workspace, "models", settings_override, feature_type
         )
         return value if configured else settings.BASEROW_OPENROUTER_MODELS
 
