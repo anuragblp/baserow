@@ -53,16 +53,18 @@
           :name="emptyItemDisplayName"
           :value="null"
         ></DropdownItem>
-        <DropdownItem
-          v-for="result in results"
-          :key="result[idName]"
-          :name="
-            typeof valueName === 'function'
-              ? valueName(result)
-              : result[valueName]
-          "
-          :value="result[idName]"
-        ></DropdownItem>
+        <slot name="items" :results="results">
+          <DropdownItem
+            v-for="result in results"
+            :key="result[idName]"
+            :name="
+              typeof valueName === 'function'
+                ? valueName(result)
+                : result[valueName]
+            "
+            :value="result[idName]"
+          ></DropdownItem>
+        </slot>
         <div v-if="loading" class="select__items-loading"></div>
       </ul>
     </div>

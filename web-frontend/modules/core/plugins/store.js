@@ -16,6 +16,7 @@ import routeMountedStoreModule from '../store/routeMounted'
 import integrationStoreModule from '../store/integration'
 import presenceStoreModule from '../store/presence'
 import aiProviderStoreModule from '../store/aiProvider'
+import agentStoreModule from '../store/agent'
 
 export default defineNuxtPlugin({
   name: 'create-store',
@@ -38,6 +39,7 @@ export default defineNuxtPlugin({
         integration: integrationStoreModule,
         presence: presenceStoreModule,
         aiProvider: aiProviderStoreModule,
+        agent: agentStoreModule,
       },
     })
     nuxtApp.vueApp.use(store)

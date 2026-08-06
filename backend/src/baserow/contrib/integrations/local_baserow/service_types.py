@@ -109,6 +109,7 @@ from baserow.contrib.integrations.local_baserow.utils import (
     guess_cast_function_from_response_serializer_field,
     guess_json_type_from_response_serializer_field,
 )
+from baserow.core.agents.handler import AgentHandler
 from baserow.core.cache import global_cache
 from baserow.core.formula.serializers import FormulaSerializerField
 from baserow.core.formula.types import BaserowFormulaObject
@@ -153,6 +154,17 @@ class LocalBaserowServiceType(ServiceType):
     """
 
     integration_type = LocalBaserowIntegrationType.type
+
+    def before_dispatch(
+        self,
+        service: ServiceSubClass,
+        dispatch_context: DispatchContext,
+    ) -> None:
+        """Record when this service uses an authorized agent."""
+
+        agent = service.integration.specific.authorized_agent
+        if agent is not None:
+            AgentHandler().update_last_active(agent)
 
     def get_schema_for_return_type(
         self, service: ServiceSubClass, properties: Dict[str, Any]
@@ -296,7 +308,7 @@ class LocalBaserowTableServiceType(LocalBaserowServiceType):
         integration = service.integration.specific
 
         CoreHandler().check_permissions(
-            integration.authorized_user,
+            integration.authorized_subject,
             ListRowsDatabaseTableOperationType.type,
             workspace=table.database.workspace,
             context=table,
@@ -2076,7 +2088,7 @@ class LocalBaserowUpsertRowServiceType(
         permission_check_results = CoreHandler().check_multiple_permissions(
             [
                 PermissionCheck(
-                    service.integration.authorized_user,
+                    service.integration.authorized_subject,
                     WriteFieldValuesOperationType.type,
                     fm.field,
                 )
@@ -2145,7 +2157,7 @@ class LocalBaserowUpsertRowServiceType(
         if row_id:
             try:
                 (row,) = UpdateRowsActionType.do(
-                    service.integration.authorized_user,
+                    service.integration.authorized_subject,
                     table,
                     rows_values=[{**row_values, "id": row_id}],
                     model=model,
@@ -2161,7 +2173,7 @@ class LocalBaserowUpsertRowServiceType(
         else:
             try:
                 (row,) = CreateRowsActionType.do(
-                    user=service.integration.authorized_user,
+                    user=service.integration.authorized_subject,
                     table=table,
                     rows_values=[row_values],
                     model=model,
@@ -2490,7 +2502,7 @@ class LocalBaserowCreateRowsServiceType(LocalBaserowUpsertRowsServiceType):
         table = service.table
         try:
             return CreateRowsActionType.do(
-                user=service.integration.authorized_user,
+                user=service.integration.authorized_subject,
                 table=table,
                 rows_values=rows_values,
                 model=model,
@@ -2527,7 +2539,7 @@ class LocalBaserowUpdateRowsServiceType(LocalBaserowUpsertRowsServiceType):
         table = service.table
         try:
             return UpdateRowsActionType.do(
-                user=service.integration.authorized_user,
+                user=service.integration.authorized_subject,
                 table=table,
                 rows_values=rows_values,
                 model=model,
@@ -2658,7 +2670,7 @@ class LocalBaserowDeleteRowServiceType(
 
             try:
                 DeleteRowsActionType.do(
-                    integration.authorized_user, table, row_ids, model=model
+                    integration.authorized_subject, table, row_ids, model=model
                 )
             except RowDoesNotExist as exc:
                 raise DoesNotExist(f"Rows with ids {exc.ids} do not exist.") from exc
