@@ -221,6 +221,12 @@ export default {
         (!this.$refs.input?.isEventTargetInside(event) && !this.isModalOpen())
       )
     },
+    canSelectNext(event) {
+      if (this.isModalOpen()) {
+        return false
+      }
+      return !this.editing || event.key === 'Tab'
+    },
   },
 }
 </script>
