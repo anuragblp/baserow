@@ -86,8 +86,8 @@ export default {
     // consistent with the rest of the application builder CSS classes
     rules() {
       return createApplicationBuilderMarkdownRules({
-        builder: this.builder,
         mode: this.mode,
+        builderId: this.builder.id,
       })
     },
   },
