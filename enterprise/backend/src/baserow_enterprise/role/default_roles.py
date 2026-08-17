@@ -217,6 +217,12 @@ from baserow.contrib.database.webhooks.operations import (
     TestTriggerWebhookOperationType,
     UpdateWebhookOperationType,
 )
+from baserow.core.agents.operations import (
+    CreateAgentOperationType,
+    DeleteAgentOperationType,
+    ListAgentsWorkspaceOperationType,
+    UpdateAgentOperationType,
+)
 from baserow.core.integrations.operations import (
     CreateIntegrationOperationType,
     DeleteIntegrationOperationType,
@@ -458,6 +464,7 @@ default_roles[EDITOR_ROLE_UID].extend(
 default_roles[BUILDER_ROLE_UID].extend(
     default_roles[EDITOR_ROLE_UID]
     + [
+        ListAgentsWorkspaceOperationType,
         CreatePageOperationType,
         DeletePageOperationType,
         UpdatePageOperationType,
@@ -604,6 +611,9 @@ default_roles[BUILDER_ROLE_UID].extend(
 default_roles[ADMIN_ROLE_UID].extend(
     default_roles[BUILDER_ROLE_UID]
     + [
+        CreateAgentOperationType,
+        UpdateAgentOperationType,
+        DeleteAgentOperationType,
         UpdateWorkspaceOperationType,
         DeleteWorkspaceOperationType,
         DeleteDatabaseRowOperationType,
