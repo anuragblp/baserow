@@ -187,6 +187,7 @@ class UserHandler:
         workspace_invitation_token: Optional[str] = None,
         template: Template = None,
         auth_provider: Optional[AuthProviderModel] = None,
+        provider_user_id: Optional[str] = None,
     ) -> AbstractUser:
         """
         Creates a new user with the provided information and creates a new workspace and
@@ -204,6 +205,7 @@ class UserHandler:
         :param auth_provider: If provided, a reference to the authentication
             provider will be stored in order to be able to provide different options
             for the user to login.
+        :param provider_user_id: The provider's unique identifier for this user.
         :raises: UserAlreadyExist: When a user with the provided username (email)
             already exists.
         :raises WorkspaceInvitationEmailMismatch: If the workspace invitation email
@@ -305,7 +307,7 @@ class UserHandler:
         # register the authentication provider used to create the user
         if auth_provider is None:
             auth_provider = PasswordProviderHandler.get()
-        auth_provider.user_signed_in(user)
+        auth_provider.user_signed_in(user, provider_user_id=provider_user_id)
 
         settings = CoreHandler().get_settings()
         email_verification_send_email_if = [
@@ -674,16 +676,20 @@ class UserHandler:
         return user, old_email
 
     def user_signed_in_via_provider(
-        self, user: AbstractUser, authentication_provider: AuthProviderModel
+        self,
+        user: AbstractUser,
+        authentication_provider: AuthProviderModel,
+        provider_user_id: Optional[str] = None,
     ):
         """
         Registers the authentication provider used to authenticate the user.
 
         :param user: The user instance.
         :param authentication_provider: The authentication provider instance.
+        :param provider_user_id: The provider's unique identifier for this user.
         """
 
-        authentication_provider.user_signed_in(user)
+        authentication_provider.user_signed_in(user, provider_user_id=provider_user_id)
         self.user_signed_in(user)
 
     def update_last_login(self, user: AbstractUser):

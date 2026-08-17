@@ -13,13 +13,14 @@ from baserow.core.auth_provider.exceptions import (
 from baserow.core.auth_provider.handler import PasswordProviderHandler
 from baserow.core.auth_provider.models import (
     AuthProviderModel,
+    AuthProviderUser,
     PasswordAuthProviderModel,
 )
 from baserow.core.auth_provider.registries import BaseAuthProviderType
 from baserow.core.auth_provider.types import AuthProviderModelSubClass, UserInfo
 from baserow.core.auth_provider.validators import validate_domain
 from baserow.core.handler import CoreHandler
-from baserow.core.user.exceptions import UserNotFound
+from baserow.core.user.exceptions import DeactivatedUserException, UserNotFound
 
 
 class AuthProviderType(BaseAuthProviderType):
@@ -77,6 +78,10 @@ class AuthProviderType(BaseAuthProviderType):
         Gets from the database if present or creates a user if not, based on the
         user info that was received from the identity provider.
 
+        Uses subject-ID binding when a provider_user_id is available: looks up
+        by (provider, provider_user_id) first, falls back to email-based
+        lookup for legacy/first-time bindings.
+
         :param auth_provider: The authentication provider that was used to
             authenticate the user.
         :param user_info: A dataclass containing the user info that can be sent
@@ -96,11 +101,36 @@ class AuthProviderType(BaseAuthProviderType):
 
         return user, created
 
+    def _lookup_user_by_provider_user_id(
+        self,
+        auth_provider: AuthProviderModelSubClass,
+        provider_user_id: str,
+    ) -> Optional[AbstractUser]:
+        """
+        Looks up a user by their provider-specific subject ID. Returns None if
+        no binding exists yet.
+        """
+
+        try:
+            binding = AuthProviderUser.objects.select_related("user").get(
+                auth_provider=auth_provider,
+                provider_user_id=provider_user_id,
+            )
+            return binding.user
+        except AuthProviderUser.DoesNotExist:
+            return None
+
     def get_user_and_sign_in(
         self, auth_provider: AuthProviderModelSubClass, user_info: UserInfo
     ) -> AbstractUser:
         """
         Returns the user according to the given user_info.
+
+        Lookup order:
+        1. By (provider, provider_user_id) if provider_user_id is available
+        2. Fall back to email-based lookup for legacy bindings (provider_user_id
+           is NULL) or first-time cross-provider binding when
+           ALLOW_MULTIPLE_SSO is enabled
 
         :param auth_provider: The authentication provider that was used to
             authenticate the user.
@@ -116,18 +146,39 @@ class AuthProviderType(BaseAuthProviderType):
         from baserow.core.user.actions import SignInUserActionType
         from baserow.core.user.handler import UserHandler
 
-        user = UserHandler().get_active_user(email=user_info.email)
+        user = None
 
-        is_original_provider_check_needed = (
-            not settings.BASEROW_ALLOW_MULTIPLE_SSO_PROVIDERS_FOR_SAME_ACCOUNT
+        if user_info.provider_user_id:
+            user = self._lookup_user_by_provider_user_id(
+                auth_provider, user_info.provider_user_id
+            )
+
+        if user is not None:
+            if not user.is_active:
+                raise DeactivatedUserException()
+        else:
+            user = UserHandler().get_active_user(email=user_info.email)
+
+            binding = AuthProviderUser.objects.filter(
+                auth_provider=auth_provider, user=user
+            ).first()
+
+            if binding is not None:
+                if (
+                    binding.provider_user_id is not None
+                    and binding.provider_user_id != user_info.provider_user_id
+                ):
+                    raise DifferentAuthProvider()
+            else:
+                is_original_provider_check_needed = (
+                    not settings.BASEROW_ALLOW_MULTIPLE_SSO_PROVIDERS_FOR_SAME_ACCOUNT
+                )
+                if is_original_provider_check_needed:
+                    raise DifferentAuthProvider()
+
+        action_type_registry.get(SignInUserActionType.type).do(
+            user, auth_provider, provider_user_id=user_info.provider_user_id
         )
-        if (
-            is_original_provider_check_needed
-            and not auth_provider.users.filter(id=user.id).exists()
-        ):
-            raise DifferentAuthProvider()
-
-        action_type_registry.get(SignInUserActionType.type).do(user, auth_provider)
 
         if user_info.workspace_invitation_token:
             core_handler = CoreHandler()
@@ -162,6 +213,7 @@ class AuthProviderType(BaseAuthProviderType):
             language=user_info.language,
             workspace_invitation_token=user_info.workspace_invitation_token,
             auth_provider=auth_provider,
+            provider_user_id=user_info.provider_user_id,
         )
 
     def export_serialized(self) -> Dict[str, Any]:

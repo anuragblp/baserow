@@ -57,6 +57,7 @@ class CreateUserActionType(ActionType):
         workspace_invitation_token: Optional[str] = None,
         template: Optional[Template] = None,
         auth_provider: Optional[AuthProviderModel] = None,
+        provider_user_id: Optional[str] = None,
     ) -> AbstractUser:
         """
         Creates a new user.
@@ -69,6 +70,7 @@ class CreateUserActionType(ActionType):
             used to add the user to a workspace.
         :param template: The template that will be used to create the user.
         :param auth_provider: The auth provider that will be used to create the user.
+        :param provider_user_id: The provider's unique identifier for this user.
 
         :return: The created user.
         """
@@ -84,6 +86,7 @@ class CreateUserActionType(ActionType):
             workspace_invitation_token,
             template,
             auth_provider=auth_provider,
+            provider_user_id=provider_user_id,
         )
 
         workspace_id, workspace_name = None, None
@@ -277,6 +280,7 @@ class SignInUserActionType(ActionType):
         cls,
         user: AbstractUser,
         auth_provider: Optional[AuthProviderModel] = None,
+        provider_user_id: Optional[str] = None,
     ):
         """
         Sign in the user into Baserow.
@@ -284,6 +288,7 @@ class SignInUserActionType(ActionType):
         :param user: The user that sign in.
         :param auth_provider: The authentication provider that was used to
             sign in the user.
+        :param provider_user_id: The provider's unique identifier for this user.
         """
 
         handler = UserHandler()
@@ -301,7 +306,9 @@ class SignInUserActionType(ActionType):
             UserHandler().cancel_user_deletion(user)
 
         def log_signin_action():
-            handler.user_signed_in_via_provider(user, auth_provider)
+            handler.user_signed_in_via_provider(
+                user, auth_provider, provider_user_id=provider_user_id
+            )
             cls.register_action(
                 user=user,
                 params=cls.Params(
