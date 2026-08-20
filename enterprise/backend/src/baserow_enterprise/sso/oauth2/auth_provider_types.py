@@ -68,6 +68,10 @@ class BaseOAuth2AuthProviderMixin:
     # Facebook) are left untouched so proxies keep working for them.
     has_admin_configurable_urls = False
 
+    # JSON key in the provider's userinfo response that holds the provider's
+    # unique, immutable user identifier. Most providers use "id"; OIDC uses "sub".
+    PROVIDER_USER_ID_CLAIM = "id"
+
     def get_base_url(self, instance: AuthProviderModel) -> str:
         """
         Returns base URL for the provider instance.
@@ -184,15 +188,33 @@ class BaseOAuth2AuthProviderMixin:
             logger.exception(exc)
             raise AuthFlowError() from exc
 
+    def get_provider_user_id(self, json_response: Dict[str, Any]) -> Optional[str]:
+        """
+        Extracts the provider's unique user identifier from the JSON response.
+        Override in subclasses that need custom extraction logic.
+
+        :param json_response: JSON response data from the provider.
+        :return: The provider's unique user ID as a string, or None.
+        """
+
+        value = json_response.get(self.PROVIDER_USER_ID_CLAIM)
+        if value is not None:
+            return str(value)
+        return None
+
     def get_user_info_from_oauth_json_response(
-        self, oauth_response_data: Dict[str, Any], session: SessionBase
+        self,
+        oauth_response_data: Dict[str, Any],
+        session: SessionBase,
+        provider_user_id: Optional[str] = None,
     ) -> Tuple[UserInfo, str]:
         """
-        Returns a UserInfo object combining data  from the OAuth2 response JSON
+        Returns a UserInfo object combining data from the OAuth2 response JSON
         data and the cookies set at the beginning of the request.
 
         :param oauth_response_data: JSON response data from the provider.
         :param session: Django session object to store and retrieve oauth state.
+        :param provider_user_id: The provider's unique user identifier.
         :return: Tuple of user info and the original url requested by the
             unauthenticated user.
         """
@@ -211,6 +233,7 @@ class BaseOAuth2AuthProviderMixin:
                     "workspace_invitation_token", None
                 ),
                 language=request_data.get("language", None),
+                provider_user_id=provider_user_id,
             ),
             request_data.get("original", ""),
         )
@@ -235,7 +258,10 @@ class BaseOAuth2AuthProviderMixin:
 
         logger.debug("OAuth2 response: {0} {1}", _, json_response)
 
-        return self.get_user_info_from_oauth_json_response(json_response, session)
+        provider_user_id = self.get_provider_user_id(json_response)
+        return self.get_user_info_from_oauth_json_response(
+            json_response, session, provider_user_id=provider_user_id
+        )
 
 
 class OAuth2AuthProviderMixin(BaseOAuth2AuthProviderMixin):
@@ -357,6 +383,8 @@ class GitHubAuthProviderType(OAuth2AuthProviderMixin, AuthProviderType):
         )
         logger.debug("OAuth2 response: {0} {1}", token, json_response)
 
+        provider_user_id = self.get_provider_user_id(json_response)
+
         try:
             json_response["email"] = self.get_email(
                 {"Authorization": "token {}".format(token.get("access_token"))},
@@ -365,7 +393,9 @@ class GitHubAuthProviderType(OAuth2AuthProviderMixin, AuthProviderType):
             logger.exception(exc)
             raise AuthFlowError()
 
-        return self.get_user_info_from_oauth_json_response(json_response, session)
+        return self.get_user_info_from_oauth_json_response(
+            json_response, session, provider_user_id=provider_user_id
+        )
 
     def get_email(self, headers) -> str:
         """
@@ -505,6 +535,7 @@ class OpenIdConnectAuthProviderTypeMixin:
         issuer: str
         jwks_url: str
 
+    PROVIDER_USER_ID_CLAIM = "sub"
     SCOPE = ["openid", "email", "profile"]
 
     def create(self, **values):
@@ -586,9 +617,11 @@ class OpenIdConnectAuthProviderTypeMixin:
         if instance.use_id_token:
             if "id_token" not in token:
                 raise AuthFlowError("Id token is missing")
-            email, name = self.get_user_info_from_id_token(instance, token["id_token"])
+            email, name, provider_user_id = self.get_user_info_from_id_token(
+                instance, token["id_token"]
+            )
         else:
-            email, name = self.get_user_info_from_user_info_endpoint(
+            email, name, provider_user_id = self.get_user_info_from_user_info_endpoint(
                 instance, json_response
             )
 
@@ -602,23 +635,25 @@ class OpenIdConnectAuthProviderTypeMixin:
                     "workspace_invitation_token", None
                 ),
                 language=request_data.get("language", None),
+                provider_user_id=provider_user_id,
             ),
             request_data.get("original", ""),
         )
 
     def get_user_info_from_user_info_endpoint(
         self, instance, oauth_response_data: Dict[str, Any]
-    ) -> Tuple[str, str]:
+    ) -> Tuple[str, str, Optional[str]]:
         """
-        Extracts email and name from user_info endpoint.
+        Extracts email, name, and provider user ID from user_info endpoint.
 
         :param instance: Provider model that will be used to retrieve the user
             info.
         :param oauth_response_data: JSON response data from the provider.
-        :return: Email and name of user.
+        :return: Email, name, and provider user ID.
         """
 
         email = oauth_response_data.get(instance.email_attr_key)
+        provider_user_id = self.get_provider_user_id(oauth_response_data)
 
         first_name = oauth_response_data.get(instance.first_name_attr_key, "").strip()
         last_name = (
@@ -632,7 +667,7 @@ class OpenIdConnectAuthProviderTypeMixin:
         if not name:
             name = email
 
-        return email, name
+        return email, name, provider_user_id
 
     def get_user_info_from_id_token(self, instance, id_token):
         """
@@ -641,7 +676,7 @@ class OpenIdConnectAuthProviderTypeMixin:
         :param instance: Provider model that will be used to retrieve the user
             info.
         :param id_token: The coded JWT id_token.
-        :return: Email and name of user.
+        :return: Email, name, and provider user ID.
         """
 
         key = self._get_verifying_key(instance, id_token)
@@ -656,6 +691,7 @@ class OpenIdConnectAuthProviderTypeMixin:
         logger.debug("OIDC decoded id_token: {0}", decoded_token)
 
         email = decoded_token.get(instance.email_attr_key)
+        provider_user_id = self.get_provider_user_id(decoded_token)
 
         first_name = decoded_token.get(instance.first_name_attr_key, "").strip()
         last_name = (
@@ -669,7 +705,7 @@ class OpenIdConnectAuthProviderTypeMixin:
         if not name:
             name = email
 
-        return email, name
+        return email, name, provider_user_id
 
     def _get_verifying_key(self, instance, id_token, retry_on_fail=True):
         """

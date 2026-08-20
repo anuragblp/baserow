@@ -1,0 +1,9 @@
+{
+    "type": "bug",
+    "message": "Bind OAuth2/OIDC accounts by provider subject ID to prevent account takeover via unverified provider emails",
+    "issue_origin": "github",
+    "issue_number": 5907,
+    "domain": "core",
+    "bullet_points": [],
+    "created_at": "2026-08-17"
+}
