@@ -321,6 +321,7 @@ class GridViewView(APIView):
         exclude_fields = request.GET.get("exclude_fields")
         adhoc_filters = AdHocFilters.from_request(request)
         order_by = request.GET.get("order_by")
+        group_by = request.GET.get("group_by")
 
         view_handler = ViewHandler()
         view = view_handler.get_view_as_user(
@@ -353,6 +354,7 @@ class GridViewView(APIView):
             order_by,
             query_params,
             hidden_field_ids=hidden_field_ids,
+            group_by=group_by,
         )
         model = queryset.model
 

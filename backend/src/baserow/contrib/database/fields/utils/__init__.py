@@ -1,5 +1,7 @@
 import re
-from typing import Optional, Union
+from typing import Optional, Set, Union
+
+from baserow.core.utils import split_comma_separated_string
 
 from .deferred_field_importer import DeferredFieldImporter  # noqa: F401
 from .deferred_foreign_key_updater import DeferredForeignKeyUpdater  # noqa: F401
@@ -30,3 +32,31 @@ def get_field_id_from_field_key(
         return int(re.sub("[^0-9]", "", value))
     except ValueError:
         return None
+
+
+def extract_group_by_field_ids(
+    group_by_string: Optional[str],
+) -> Optional[Set[int]]:
+    """
+    Extracts the set of integer field IDs from a ``group_by`` query parameter
+    string (same format as ``order_by``, e.g. ``"field_10,-field_20"``).
+
+    :param group_by_string: The raw ``group_by`` query parameter value.
+    :return: A set of field IDs, or ``None`` when the parameter is missing or
+        empty.
+    """
+
+    if not group_by_string:
+        return None
+
+    try:
+        entries = split_comma_separated_string(group_by_string)
+    except ValueError:
+        return None
+
+    field_ids = set()
+    for entry in entries:
+        field_id = get_field_id_from_field_key(entry, strict=False)
+        if field_id is not None:
+            field_ids.add(field_id)
+    return field_ids or None

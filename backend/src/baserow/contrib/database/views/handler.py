@@ -55,6 +55,7 @@ from baserow.contrib.database.fields.registries import (
     exclude_field_options_not_allowed_in_public_views,
     field_type_registry,
 )
+from baserow.contrib.database.fields.utils import extract_group_by_field_ids
 from baserow.contrib.database.rows.handler import RowHandler
 from baserow.contrib.database.search.handler import SearchMode
 from baserow.contrib.database.table.cache import invalidate_table_in_model_cache
@@ -3924,8 +3925,12 @@ class ViewHandler:
                 order_by = group_by
 
         if order_by is not None and order_by != "":
+            group_by_field_ids = extract_group_by_field_ids(group_by)
             queryset = queryset.order_by_fields_string(
-                order_by, False, visible_field_ids
+                order_by,
+                False,
+                visible_field_ids,
+                group_by_field_ids=group_by_field_ids,
             )
 
         if adhoc_filters.has_any_filters:
