@@ -23,8 +23,20 @@ __all__ = [
     "ButtonThemeConfigBlock",
 ]
 
+DEFAULT_BUILDER_BREAKPOINTS = {"mobile": 640, "tablet": 1024}
+LEGACY_BUILDER_BREAKPOINTS = {"mobile": 500, "tablet": 768}
+
+
+def default_builder_breakpoints():
+    return DEFAULT_BUILDER_BREAKPOINTS.copy()
+
 
 class Builder(Application):
+    breakpoints = models.JSONField(
+        default=default_builder_breakpoints,
+        db_default=LEGACY_BUILDER_BREAKPOINTS,
+    )
+
     favicon_file = models.ForeignKey(
         UserFile,
         on_delete=models.SET_NULL,

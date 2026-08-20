@@ -71,3 +71,88 @@ def test_login_page_is_saved(api_client, builder_fixture):
     assert response.status_code == 200
     builder.refresh_from_db()
     assert builder.login_page == page
+
+
+@pytest.mark.django_db
+def test_builder_application_can_be_created_without_breakpoints(
+    api_client, data_fixture
+):
+    user, token = data_fixture.create_user_and_token()
+    workspace = data_fixture.create_workspace(user=user)
+
+    response = api_client.post(
+        reverse("api:applications:list", kwargs={"workspace_id": workspace.id}),
+        {"name": "Test builder", "type": "builder"},
+        format="json",
+        HTTP_AUTHORIZATION=f"JWT {token}",
+    )
+
+    assert response.status_code == 200
+    assert response.json()["breakpoints"] == {"mobile": 640, "tablet": 1024}
+
+
+@pytest.mark.django_db
+def test_breakpoints_are_saved(api_client, builder_fixture):
+    builder = builder_fixture["builder"]
+
+    response = api_client.patch(
+        reverse("api:applications:item", kwargs={"application_id": builder.id}),
+        {"breakpoints": {"mobile": 700, "tablet": 1100, "laptop": 1280}},
+        format="json",
+        HTTP_AUTHORIZATION=f"JWT {builder_fixture['token']}",
+    )
+
+    assert response.status_code == 200
+    assert response.json()["breakpoints"] == {
+        "mobile": 700,
+        "tablet": 1100,
+        "laptop": 1280,
+    }
+
+    builder.refresh_from_db()
+    assert builder.breakpoints == {"mobile": 700, "tablet": 1100, "laptop": 1280}
+
+
+@pytest.mark.django_db
+def test_legacy_breakpoints_can_be_updated(api_client, builder_fixture):
+    builder = builder_fixture["builder"]
+    builder.breakpoints = {"mobile": 500, "tablet": 768}
+    builder.save()
+
+    response = api_client.patch(
+        reverse("api:applications:item", kwargs={"application_id": builder.id}),
+        {"breakpoints": {"mobile": 700, "tablet": 1100}},
+        format="json",
+        HTTP_AUTHORIZATION=f"JWT {builder_fixture['token']}",
+    )
+
+    assert response.status_code == 200
+    assert response.json()["breakpoints"] == {"mobile": 700, "tablet": 1100}
+
+
+@pytest.mark.django_db
+def test_breakpoints_must_include_mobile_and_tablet_in_order(
+    api_client, builder_fixture
+):
+    builder = builder_fixture["builder"]
+
+    response = api_client.patch(
+        reverse("api:applications:item", kwargs={"application_id": builder.id}),
+        {"breakpoints": {"mobile": 640}},
+        format="json",
+        HTTP_AUTHORIZATION=f"JWT {builder_fixture['token']}",
+    )
+
+    assert response.status_code == 400
+    assert "mobile" in response.json()["detail"]["breakpoints"]
+    assert "tablet" in response.json()["detail"]["breakpoints"]
+
+    response = api_client.patch(
+        reverse("api:applications:item", kwargs={"application_id": builder.id}),
+        {"breakpoints": {"mobile": 1024, "tablet": 1024}},
+        format="json",
+        HTTP_AUTHORIZATION=f"JWT {builder_fixture['token']}",
+    )
+
+    assert response.status_code == 400
+    assert "tablet" in response.json()["detail"]["breakpoints"]

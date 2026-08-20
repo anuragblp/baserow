@@ -779,6 +779,7 @@ def test_builder_application_export(data_fixture):
         "type": "builder",
         "favicon_file": None,
         "login_page": page_2_serialized,
+        "breakpoints": {"mobile": 640, "tablet": 1024},
     }
 
     assert serialized == reference
