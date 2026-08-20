@@ -27,6 +27,7 @@ from baserow.contrib.database.api.rows.serializers import (
 from baserow.contrib.database.api.views.serializers import serialize_group_by_metadata
 from baserow.contrib.database.fields.models import Field
 from baserow.contrib.database.fields.registries import field_type_registry
+from baserow.contrib.database.fields.utils import extract_group_by_field_ids
 from baserow.contrib.database.rows.registries import row_metadata_registry
 from baserow.contrib.database.table.models import GeneratedTableModel
 from baserow.contrib.database.views.filters import AdHocFilters
@@ -76,6 +77,7 @@ def get_view_filtered_queryset(
     query_params: Optional[Dict[str, Any]] = None,
     model: Optional[GeneratedTableModel] = None,
     hidden_field_ids: Optional[Set[int]] = None,
+    group_by: Optional[str] = None,
 ) -> QuerySet:
     """
     Returns a queryset that is filtered based on the provided view, adhoc filters, and
@@ -90,6 +92,9 @@ def get_view_filtered_queryset(
     :param model: The model to filter the queryset by.
     :param hidden_field_ids: Optional set of field IDs hidden from the user. When
         provided, search will be restricted to visible fields only.
+    :param group_by: The raw ``group_by`` query parameter string. Fields listed
+        here will use ``get_group_by_sort_order`` instead of ``get_order`` so
+        that their row ordering matches the group tree.
     :return: The filtered queryset.
     """
 
@@ -124,7 +129,10 @@ def get_view_filtered_queryset(
     )
 
     if has_adhoc_sorts:
-        queryset = queryset.order_by_fields_string(order_by, False)
+        group_by_field_ids = extract_group_by_field_ids(group_by)
+        queryset = queryset.order_by_fields_string(
+            order_by, False, group_by_field_ids=group_by_field_ids
+        )
 
     if has_adhoc_filters:
         queryset = filters.apply_to_queryset(model, queryset)

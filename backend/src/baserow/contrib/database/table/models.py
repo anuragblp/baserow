@@ -233,7 +233,11 @@ class TableModelQuerySet(MultiFieldPrefetchQuerysetMixin, BaserowCTEQuerySet):
             return field
 
     def order_by_fields_string(
-        self, order_string, user_field_names=False, only_order_by_field_ids=None
+        self,
+        order_string,
+        user_field_names=False,
+        only_order_by_field_ids=None,
+        group_by_field_ids=None,
     ):
         """
         Orders the query by the given field order string. This string is often
@@ -256,6 +260,11 @@ class TableModelQuerySet(MultiFieldPrefetchQuerysetMixin, BaserowCTEQuerySet):
             ordered by. Other fields not in the iterable will be ignored and not be
             filtered.
         :type only_order_by_field_ids: Optional[Iterable[int]]
+        :param group_by_field_ids: Set of field IDs that are used for group-by.
+            Fields in this set will use ``get_group_by_sort_order`` instead of
+            ``get_order`` so that their ordering matches the group tree built by
+            the group-by data endpoint.
+        :type group_by_field_ids: Optional[Set[int]]
         :raises OrderByFieldNotFound: when the provided field id is not found in the
             model.
         :raises OrderByFieldNotPossible: when it is not possible to order by the
@@ -310,9 +319,22 @@ class TableModelQuerySet(MultiFieldPrefetchQuerysetMixin, BaserowCTEQuerySet):
                     f"It is not possible to order by field type {field_type.type} using sort type {sort_type}.",
                 )
 
-            field_annotated_order_by = field_type.get_order(
-                field, field_name, order_direction, sort_type, table_model=self.model
-            )
+            if group_by_field_ids and field.id in group_by_field_ids:
+                field_annotated_order_by = field_type.get_group_by_sort_order(
+                    field,
+                    field_name,
+                    order_direction,
+                    sort_type,
+                    table_model=self.model,
+                )
+            else:
+                field_annotated_order_by = field_type.get_order(
+                    field,
+                    field_name,
+                    order_direction,
+                    sort_type,
+                    table_model=self.model,
+                )
 
             if field_annotated_order_by.annotation is not None:
                 annotations = {**annotations, **field_annotated_order_by.annotation}
